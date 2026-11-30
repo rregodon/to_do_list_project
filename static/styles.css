@@ -744,7 +744,7 @@ body.con-foto .boton-vaciar { color: #ff8a80; }
 .hueco { opacity: 0; }
 .fantasma {
   position: fixed !important; z-index: 60; pointer-events: none; margin: 0 !important;
-  transform: scale(1.04); border-radius: 16px; overflow: hidden;
+  transform: scale(1.04); border-radius: 16px; overflow: hidden; will-change: translate, transform;
   box-shadow: 0 16px 40px rgb(0 0 0 / .28) !important;
 }
 .fantasma .detras { display: none; }
@@ -861,3 +861,10 @@ html[data-texto="enorme"] .pasos-tarea .paso, html[data-texto="enorme"] .paso-nu
 .tarjeta-carpeta.encima { transform: scale(1.07); outline: 3px solid color-mix(in srgb, var(--c) 70%, white); outline-offset: 2px; }
 .fantasma.entrando { transform: scale(.7) !important; opacity: .85; transition: transform .15s, opacity .15s; }
 .fantasma.sobre-bandeja { transform: translateY(-70%) scale(.4) !important; opacity: .9; transition: transform .15s, opacity .15s; }
+
+/* K: mientras se arrastra, el cristal de los recuadros no recalcula el desenfoque
+   en cada movimiento (es lo que más le cuesta al iPhone) */
+html.moviendo .tarjeta-lista:not(.fantasma),
+html.moviendo .bloque {
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}

@@ -38,9 +38,20 @@ const db = leerJSON(CLAVE, datosVacios());
 db.ajustes ??= {};
 db.pendientes.ajustes ??= [];
 
+// Se guarda en el móvil un instante después (en segundo plano), así tocar algo
+// no frena la animación. Al salir de la app se guarda en el momento.
+let temporizadorPersistir = null;
 function persistir() {
+  clearTimeout(temporizadorPersistir);
+  temporizadorPersistir = setTimeout(persistirYa, 300);
+}
+function persistirYa() {
+  clearTimeout(temporizadorPersistir);
+  temporizadorPersistir = null;
   localStorage.setItem(CLAVE, JSON.stringify(db));
 }
+addEventListener("pagehide", persistirYa);
+document.addEventListener("visibilitychange", () => { if (document.hidden) persistirYa(); });
 
 function nuevoId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -114,11 +125,12 @@ async function sincronizar() {
         if (!local || r.actualizado >= local.actualizado) db[tipo][r.id] = r;
       }
     }
+    const hayCambios = TIPOS.some((tipo) => recibido[tipo]?.length);
     db.cursor = recibido.cursor;
     db.ultimaSync = Date.now();
     persistir();
     if (recibido.ajustes?.length) cargarAjustesCompartidos();
-    pintar();
+    if (hayCambios) pintar();
     mostrarEstadoSync();
   } catch (error) {
     mostrarEstadoSync(
@@ -323,6 +335,16 @@ function abrirLista(id) {
   $("pantalla-lista").hidden = !id;
   window.scrollTo(0, 0);
   pintar();
+  entrarPantalla(id ? 1 : -1);
+}
+
+// Al entrar (1) o volver (-1), el contenido llega deslizándose desde el lado
+function entrarPantalla(sentido) {
+  const piezas = listaAbierta ? [$("titulo-lista"), $("tareas")] : [$("titulo-inicio"), $("rejilla")];
+  for (const el of piezas) {
+    el.animate([{ transform: `translateX(${sentido * 36}px)`, opacity: 0 }, { transform: "none", opacity: 1 }],
+      { duration: 260, easing: SUAVE });
+  }
 }
 
 $("btn-volver").addEventListener("click", () => abrirLista(null));
@@ -331,21 +353,54 @@ function abrirCarpeta(id) {
   carpetaAbierta = id;
   window.scrollTo(0, 0);
   pintar();
+  entrarPantalla(id ? 1 : -1);
 }
 
 $("btn-volver-carpeta").addEventListener("click", () => abrirCarpeta(null));
 $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAbierta));
 
+// ---------- Animaciones: que nada salte de sitio ----------
+//
+// Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
+// se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
+
+const SUAVE = "cubic-bezier(.2,.8,.2,1)";
+
+function deslizarCambios(contenedor, cambiar, duracion = 280) {
+  const antes = new Map();
+  for (const el of contenedor.querySelectorAll("[data-id]")) antes.set(el.dataset.id, el.getBoundingClientRect());
+  cambiar();
+  for (const el of contenedor.querySelectorAll("[data-id]")) {
+    if (el.classList.contains("hueco")) continue;
+    const r0 = antes.get(el.dataset.id);
+    if (!r0) {
+      if (antes.size) el.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: duracion, easing: SUAVE });
+      continue;
+    }
+    const r = el.getBoundingClientRect();
+    const dx = r0.left - r.left, dy = r0.top - r.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+    el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: "none" }], { duration: duracion, easing: SUAVE });
+  }
+}
+
+let pantallaPintada = null;
+let aterrizando = false; // la tarjeta soltada está volando a su sitio
+
 function pintar() {
-  if (arrastre) return; // no redibujar a mitad de un arrastre (se redibuja al soltar)
+  if (arrastre || aterrizando) return; // no redibujar a mitad de un arrastre (se redibuja al soltar)
   if (listaAbierta && listaAbierta !== SIN_LISTA && !db.proyectos[listaAbierta]?.nombre) listaAbierta = null;
   if (listaAbierta && db.proyectos[listaAbierta]?.borrado) listaAbierta = null;
   if (carpetaAbierta && (!db.proyectos[carpetaAbierta] || db.proyectos[carpetaAbierta].borrado)) carpetaAbierta = null;
   if ($("dialogo-ver").open && tareaViendo && !pausaPasos) pintarPasos();
   $("pantalla-inicio").hidden = !!listaAbierta;
   $("pantalla-lista").hidden = !listaAbierta;
-  if (listaAbierta) pintarLista();
-  else pintarInicio();
+  // Si sigue siendo la misma pantalla, los cambios se animan; si es otra, se pinta sin más
+  const clave = listaAbierta ? "l" + listaAbierta : "c" + carpetaAbierta;
+  const misma = clave === pantallaPintada && !document.hidden;
+  pantallaPintada = clave;
+  if (listaAbierta) misma ? deslizarCambios($("tareas"), pintarLista) : pintarLista();
+  else misma ? deslizarCambios($("rejilla"), pintarInicio) : pintarInicio();
 }
 
 function pendientesDe(l) {
@@ -491,7 +546,7 @@ function pintarLista() {
 
   if (hechas.length) {
     partes.push(h("section", { class: "seccion-completadas" },
-      h("div", { class: "fila-completadas" },
+      h("div", { class: "fila-completadas", "data-id": "__completadas__" },
         h("button", {
           class: "cabecera-completadas" + (completadasAbiertas ? " abierta" : ""),
           onclick: () => {
@@ -701,7 +756,7 @@ function alternarCompletada(id, celebrar = true) {
   if (fila && !fila.classList.contains("celebrando")) {
     fila.classList.add("celebrando");
     vibrar();
-    setTimeout(() => alternarCompletada(id, false), 280);
+    setTimeout(() => alternarCompletada(id, false), 260);
     return;
   }
   t.completada = !t.completada;
@@ -791,7 +846,8 @@ function empezarArrastre(el, op, pointerId, x, y) {
   Object.assign(fantasma.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
   document.body.append(fantasma);
   el.classList.add("hueco");
-  arrastre = { el, op, fantasma, dx: x - r.left, dy: y - r.top, destino: null };
+  document.documentElement.classList.add("moviendo");
+  arrastre = { el, op, fantasma, x0: r.left, y0: r.top, dx: x - r.left, dy: y - r.top, destino: null, evento: null, cuadro: 0 };
   // Se escucha en toda la ventana: al cambiar de sitio el elemento, el navegador lo "suelta"
   addEventListener("pointermove", moverArrastre);
   addEventListener("pointerup", soltarArrastre);
@@ -801,10 +857,16 @@ function empezarArrastre(el, op, pointerId, x, y) {
   vibrar();
 }
 
+// El dedo puede mandar muchos movimientos por fotograma: solo se procesa el último
 function moverArrastre(e) {
   const a = arrastre;
-  a.fantasma.style.left = e.clientX - a.dx + "px";
-  a.fantasma.style.top = e.clientY - a.dy + "px";
+  if (!a) return;
+  a.evento = { clientX: e.clientX, clientY: e.clientY };
+  if (!a.cuadro) a.cuadro = requestAnimationFrame(() => { a.cuadro = 0; if (arrastre === a) procesarArrastre(a, a.evento); });
+}
+
+function procesarArrastre(a, e) {
+  a.fantasma.style.translate = `${e.clientX - a.dx - a.x0}px ${e.clientY - a.dy - a.y0}px`;
 
   // Si llega al borde, la pantalla avanza sola
   if (e.clientY < 90) window.scrollBy(0, -10);
@@ -830,9 +892,10 @@ function moverArrastre(e) {
   a.destino = objetivo?.dataset.id ?? null;
   if (objetivo) { objetivo.classList.add("encima"); return; }
 
-  // ¿Encima de otro elemento? Se cambia de sitio
+  // ¿Encima de otro elemento? Se cambia de sitio (si no se está apartando ya)
   const otro = debajo?.closest(a.op.selector);
   if (!otro || otro === a.el || otro.parentElement !== a.el.parentElement) return;
+  if (otro.getAnimations().some((x) => x.playState === "running")) return;
   if (a.op.mismoGrupo && !a.op.mismoGrupo(otro)) return;
   // Al llevar una lista hacia una carpeta se pasa por su borde: solo se cambian
   // de sitio si te quedas un momento ahí (si no, la carpeta se movería y no podrías soltarla dentro)
@@ -841,9 +904,12 @@ function moverArrastre(e) {
     if (performance.now() - a.bordeDesde < 450) return;
   }
   a.bordeDe = null;
-  const hermanos = [...a.el.parentElement.children];
-  if (hermanos.indexOf(a.el) < hermanos.indexOf(otro)) otro.after(a.el);
-  else otro.before(a.el);
+  // Los demás se apartan deslizándose
+  deslizarCambios(a.el.parentElement, () => {
+    const hermanos = [...a.el.parentElement.children];
+    if (hermanos.indexOf(a.el) < hermanos.indexOf(otro)) otro.after(a.el);
+    else otro.before(a.el);
+  }, 200);
 }
 
 function cancelarArrastre() { soltarArrastre(null); }
@@ -855,19 +921,49 @@ function soltarArrastre(e) {
   removeEventListener("pointermove", moverArrastre);
   removeEventListener("pointerup", soltarArrastre);
   removeEventListener("pointercancel", cancelarArrastre);
-  a.fantasma.remove();
-  a.el.classList.remove("hueco");
-  document.querySelectorAll(".encima").forEach((c) => c.classList.remove("encima"));
-  $("bandeja").hidden = true;
+  cancelAnimationFrame(a.cuadro);
   // Que el "clic" al soltar no abra la lista o la tarea
   const parar = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
   window.addEventListener("click", parar, { capture: true, once: true });
   setTimeout(() => window.removeEventListener("click", parar, { capture: true }), 400);
 
-  if (!e) return pintar(); // cancelado
-  if (a.destino && a.op.alMover) return a.op.alMover(a.destino);
-  const ids = [...a.el.parentElement.querySelectorAll(a.op.selector)].map((x) => x.dataset.id);
-  a.op.alOrdenar(ids);
+  const destino = e && a.destino && a.op.alMover
+    ? document.querySelector(`.chip-lista.encima, .tarjeta-carpeta.encima`)
+    : null;
+  aterrizando = true;
+  aterrizar(a, destino, () => {
+    aterrizando = false;
+    a.fantasma.remove();
+    a.el.classList.remove("hueco");
+    document.documentElement.classList.remove("moviendo");
+    document.querySelectorAll(".encima").forEach((c) => c.classList.remove("encima"));
+    $("bandeja").hidden = true;
+    if (!e) return pintar(); // cancelado
+    if (destino) return a.op.alMover(a.destino);
+    const ids = [...a.el.parentElement.querySelectorAll(a.op.selector)].map((x) => x.dataset.id);
+    a.op.alOrdenar(ids);
+  });
+}
+
+// Vuelo final del recuadro: a su hueco, o encogiéndose dentro de la carpeta / lista de destino
+function aterrizar(a, destino, alTerminar) {
+  const g = a.fantasma;
+  const ancho = g.offsetWidth, alto = g.offsetHeight;
+  g.classList.remove("entrando", "sobre-bandeja");
+  g.style.transition = "translate .22s cubic-bezier(.2,.8,.2,1), transform .22s cubic-bezier(.2,.8,.2,1), opacity .22s, box-shadow .22s";
+  if (destino) {
+    const r = destino.getBoundingClientRect();
+    g.style.translate = `${r.left + r.width / 2 - (a.x0 + ancho / 2)}px ${r.top + r.height / 2 - (a.y0 + alto / 2)}px`;
+    g.style.transform = "scale(.15)";
+    g.style.opacity = "0";
+    destino.animate([{ transform: "scale(1)" }, { transform: "scale(1.08)" }, { transform: "scale(1)" }], { duration: 320, delay: 120, easing: SUAVE });
+  } else {
+    const r = a.el.isConnected ? a.el.getBoundingClientRect() : { left: a.x0, top: a.y0 };
+    g.style.translate = `${r.left - a.x0}px ${r.top - a.y0}px`;
+    g.style.transform = "scale(1)";
+    g.style.boxShadow = "none";
+  }
+  setTimeout(alTerminar, 230);
 }
 
 function mostrarBandeja({ titulo, opciones }) {
