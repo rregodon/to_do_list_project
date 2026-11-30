@@ -967,6 +967,30 @@ $("input-foto").addEventListener("change", async (e) => {
   }
 });
 
+// ---------- Teclado del iPhone ----------
+//
+// En el iPhone el teclado tapa la parte de abajo de la pantalla sin avisar
+// a la página. Se mide el hueco que queda visible y la hoja se coloca encima.
+
+function ajustarAlTeclado() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const teclado = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+  const raiz = document.documentElement;
+  raiz.style.setProperty("--teclado", teclado + "px");
+  raiz.style.setProperty("--alto-visible", Math.round(vv.height) + "px");
+  raiz.classList.toggle("con-teclado", teclado > 80);
+  // Que lo que estás escribiendo quede a la vista
+  const activo = document.activeElement;
+  if (teclado > 80 && activo?.closest?.("dialog[open]")) {
+    activo.scrollIntoView({ block: "nearest" });
+  }
+}
+window.visualViewport?.addEventListener("resize", ajustarAlTeclado);
+window.visualViewport?.addEventListener("scroll", ajustarAlTeclado);
+document.addEventListener("focusin", () => setTimeout(ajustarAlTeclado, 300));
+document.addEventListener("focusout", () => setTimeout(ajustarAlTeclado, 300));
+
 // ---------- Atajos de teclado (ordenador) ----------
 
 document.addEventListener("keydown", (e) => {

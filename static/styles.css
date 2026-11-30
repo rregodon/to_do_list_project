@@ -768,3 +768,13 @@ body.con-foto .boton-vaciar { color: #ff8a80; }
 
 /* Deslizar desde cualquier punto de la tarea (también encima del texto y los botones) */
 .tarea, .tarea * { touch-action: pan-y; }
+
+/* ---------- Teclado del iPhone: la hoja sube por encima de él ---------- */
+.hoja {
+  margin-bottom: var(--teclado, 0px);
+  max-height: calc(var(--alto-visible, 100vh) - 24px);
+  overflow-y: auto;
+  transition: margin-bottom .15s ease;
+}
+html.con-teclado .hoja { border-radius: 20px; }
+html.con-teclado .hoja form, html.con-teclado .hoja-contenido { padding-bottom: 14px; }
