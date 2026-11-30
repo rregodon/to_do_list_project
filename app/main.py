@@ -39,6 +39,16 @@ app.include_router(auth.router)
 app.include_router(push.router)
 
 
+@app.middleware("http")
+async def sin_copias_viejas(request, call_next):
+    """Que el navegador pregunte siempre si hay versión nueva de la app (evita
+    que el iPhone mezcle un index.html nuevo con un app.js antiguo)."""
+    respuesta = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        respuesta.headers.setdefault("Cache-Control", "no-cache")
+    return respuesta
+
+
 @app.get("/api/salud")
 def salud():
     """Para comprobar que el servidor está encendido (no necesita contraseña)."""
