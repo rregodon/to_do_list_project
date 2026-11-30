@@ -91,13 +91,43 @@
           <input id="input-paso" placeholder="Añadir paso" maxlength="500" autocomplete="off" enterkeyhint="done">
         </form>
       </div>
+      <div class="cabecera-archivos">
+        <p class="etiqueta-grupo" id="ver-archivos-info">Archivos</p>
+        <button type="button" id="btn-anadir-archivo" class="boton-texto anadir-archivo"><span class="mas">+</span> Añadir</button>
+      </div>
+      <div class="grupo archivos-tarea" id="ver-archivos" hidden></div>
+      <div id="grabando" class="grabando" hidden>
+        <span class="punto-grabando"></span>
+        <span>Grabando <b id="grabando-tiempo">0:00</b></span>
+        <button type="button" id="btn-cancelar-grabacion" class="boton-texto" aria-label="Descartar grabación">Descartar</button>
+        <button type="button" id="btn-parar-grabacion" class="parar-grabacion">Parar</button>
+      </div>
+      <button type="button" id="btn-enviar-ia" class="boton-ia">✦ Enviar a la IA</button>
       <p id="ver-info" class="info"></p>
       <div class="botones-accion">
         <button type="button" id="btn-editar-tarea" class="boton-accion">Editar</button>
         <button type="button" id="btn-borrar-tarea" class="boton-accion peligro">Borrar</button>
       </div>
     </div>
+    <input type="file" id="input-camara" accept="image/*" capture="environment" hidden>
+    <input type="file" id="input-fotos" accept="image/*" multiple hidden>
+    <input type="file" id="input-archivo" accept="application/pdf,.pdf,image/*,audio/*,.m4a,.mp3,.opus,.ogg" multiple hidden>
   </dialog>
+
+  <!-- Hoja de opciones que sube desde abajo (encima de la hoja de la tarea) -->
+  <dialog id="dialogo-acciones" class="dialogo-pantalla">
+    <div id="velo-acciones" class="velo-acciones"></div>
+    <div id="hoja-acciones" class="hoja-acciones">
+      <div class="acciones-caja">
+        <p id="acciones-titulo" class="acciones-titulo"></p>
+        <div id="acciones-opciones"></div>
+      </div>
+      <button type="button" id="acciones-cancelar" class="acciones-cancelar">Cancelar</button>
+    </div>
+  </dialog>
+
+  <!-- Ver una foto en grande -->
+  <dialog id="visor" class="dialogo-pantalla visor"><img id="visor-img" alt=""></dialog>
 
   <!-- Hoja: crear/editar lista -->
   <dialog id="dialogo-lista" class="hoja">

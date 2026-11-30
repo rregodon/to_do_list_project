@@ -588,6 +588,7 @@ function filaTarea(t) {
         h("div", { class: "tarea-titulo" }, t.titulo, t.notas ? h("span", { class: "icono-notas" }, "☰") : null),
       ),
       contadorPasos(t),
+      contadorArchivos(t),
       h("button", {
         class: "estrella" + (t.prioridad === 1 ? " activa" : ""),
         "aria-label": t.prioridad === 1 ? "Quitar importante" : "Marcar como importante",
@@ -739,10 +740,18 @@ let temporizadorAviso = null;
 function avisar(texto, deshacer) {
   $("aviso-texto").textContent = texto;
   $("aviso-boton").hidden = !deshacer;
-  $("aviso-boton").onclick = () => { deshacer(); $("aviso").hidden = true; };
+  $("aviso-boton").onclick = () => { deshacer(); ocultarAviso(); };
+  // Con una hoja abierta, el aviso va dentro de ella (abajo del todo) para que se vea y se pueda tocar
+  const hoja = [...document.querySelectorAll("dialog.hoja[open]")].pop();
+  $("aviso").classList.toggle("en-hoja", !!hoja);
+  if ((hoja ?? document.body) !== $("aviso").parentElement) (hoja ?? document.body).append($("aviso"));
   $("aviso").hidden = false;
   clearTimeout(temporizadorAviso);
-  temporizadorAviso = setTimeout(() => ($("aviso").hidden = true), 4000);
+  temporizadorAviso = setTimeout(ocultarAviso, 4000);
+}
+
+function ocultarAviso() {
+  $("aviso").hidden = true;
 }
 
 function vibrar() {
@@ -852,7 +861,7 @@ function empezarArrastre(el, op, pointerId, x, y) {
   addEventListener("pointermove", moverArrastre);
   addEventListener("pointerup", soltarArrastre);
   addEventListener("pointercancel", cancelarArrastre);
-  $("aviso").hidden = true;
+  ocultarAviso();
   if (op.bandeja) mostrarBandeja(op.bandeja());
   vibrar();
 }
@@ -997,6 +1006,7 @@ function verTarea(id) {
   const lista = db.proyectos[t.proyecto_id];
   $("dialogo-ver").style.setProperty("--color-lista", colorCss(lista?.color ?? "azul"));
   pintarPasos();
+  pintarArchivos();
   $("dialogo-ver").showModal();
   $("dialogo-ver").querySelector(".hoja-contenido").scrollTop = 0;
 }
@@ -1507,11 +1517,527 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// ---------- Archivos en las tareas (fotos, PDFs, notas de voz) ----------
+//
+// De momento se guardan solo en este dispositivo (IndexedDB), no se sincronizan.
+// "info" guarda los datos pequeños (nombre, tipo, tamaño...) y "datos" el archivo en sí,
+// así al arrancar solo se lee lo pequeño.
+
+const archivosDeTarea = new Map(); // tarea_id -> [info, ...] (más nuevo primero)
+const urlsArchivos = new Map();    // id -> URL para mostrar la miniatura o reproducir
+let bdArchivos = null;
+
+function abrirBdArchivos() {
+  bdArchivos ??= new Promise((ok, mal) => {
+    const r = indexedDB.open("tareas-archivos", 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("info", { keyPath: "id" });
+      r.result.createObjectStore("datos");
+    };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => mal(r.error);
+  });
+  return bdArchivos;
+}
+
+// Ejecuta una operación en el almacén y espera a que termine
+async function enBd(almacenes, modo, fn) {
+  const bd = await abrirBdArchivos();
+  return new Promise((ok, mal) => {
+    const tx = bd.transaction(almacenes, modo);
+    let resultado;
+    const req = fn(...[].concat(almacenes).map((a) => tx.objectStore(a)));
+    if (req) req.onsuccess = () => (resultado = req.result);
+    tx.oncomplete = () => ok(resultado);
+    tx.onerror = tx.onabort = () => mal(tx.error);
+  });
+}
+
+function indexarArchivo(info) {
+  const lista = archivosDeTarea.get(info.tarea_id) ?? [];
+  lista.push(info);
+  lista.sort((a, b) => b.creado - a.creado);
+  archivosDeTarea.set(info.tarea_id, lista);
+}
+
+async function cargarArchivos() {
+  try {
+    const todos = await enBd("info", "readonly", (s) => s.getAll());
+    archivosDeTarea.clear();
+    (todos ?? []).forEach(indexarArchivo);
+  } catch {
+    // Sin IndexedDB (modo privado, etc.): la app sigue funcionando sin archivos
+  }
+}
+
+async function leerDatosArchivo(id) {
+  return enBd("datos", "readonly", (s) => s.get(id));
+}
+
+async function urlDeArchivo(info) {
+  if (urlsArchivos.has(info.id)) return urlsArchivos.get(info.id);
+  const datos = await leerDatosArchivo(info.id);
+  const url = URL.createObjectURL(new Blob([datos], { type: info.mime }));
+  urlsArchivos.set(info.id, url);
+  return url;
+}
+
+async function guardarArchivo(tareaId, { tipo, nombre, blob, mime, duracion = null }) {
+  const info = {
+    id: nuevoId(), tarea_id: tareaId, tipo, nombre, mime: mime || blob.type || "application/octet-stream",
+    tamano: blob.size, creado: Date.now(), duracion,
+  };
+  const datos = await blob.arrayBuffer();
+  await enBd(["info", "datos"], "readwrite", (si, sd) => { si.put(info); sd.put(datos, info.id); });
+  indexarArchivo(info);
+  navigator.storage?.persist?.().catch(() => {}); // que el iPhone no los borre para hacer sitio
+  return info;
+}
+
+async function borrarArchivo(id) {
+  const info = [...archivosDeTarea.values()].flat().find((a) => a.id === id);
+  if (!info) return;
+  const datos = await leerDatosArchivo(id);
+  await enBd(["info", "datos"], "readwrite", (si, sd) => { si.delete(id); sd.delete(id); });
+  const lista = archivosDeTarea.get(info.tarea_id).filter((a) => a.id !== id);
+  archivosDeTarea.set(info.tarea_id, lista);
+  vibrar();
+  pintarArchivos();
+  pintar();
+  avisar("Archivo borrado", async () => {
+    await enBd(["info", "datos"], "readwrite", (si, sd) => { si.put(info); sd.put(datos, id); });
+    indexarArchivo(info);
+    pintarArchivos(id);
+    pintar();
+  });
+}
+
+// ---------- Cómo se ven ----------
+
+const ICONO_CLIP = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg>';
+
+// "📎 3" en la fila de la tarea
+function contadorArchivos(t) {
+  const n = archivosDeTarea.get(t.id)?.length;
+  if (!n) return null;
+  return h("span", { class: "contador-archivos", "aria-label": `${n} archivo${n > 1 ? "s" : ""}` }, svg(ICONO_CLIP), String(n));
+}
+
+const tamanoLegible = (b) => b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1).replace(".", ",")} MB`;
+const duracionLegible = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+
+function fechaCorta(ms) {
+  const d = new Date(ms), hoy = new Date();
+  const hora = d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === hoy.toDateString()) return `hoy ${hora}`;
+  return d.toLocaleDateString("es-ES", { day: "numeric", month: "short" }) + ` ${hora}`;
+}
+
+// Barras de la "onda" de una nota de voz (dibujo fijo, distinto para cada nota)
+function onda(id) {
+  let semilla = [...id].reduce((n, c) => n + c.charCodeAt(0), 0);
+  return h("span", { class: "onda" }, Array.from({ length: 28 }, (_, i) => {
+    semilla = (semilla * 9301 + 49297) % 233280;
+    return h("i", { style: `height:${4 + Math.round((semilla / 233280) * 12 + Math.abs(Math.sin(i / 2.2)) * 4)}px` });
+  }));
+}
+
+let audioSonando = null; // { id, audio }
+
+function filaArchivo(a) {
+  let icono;
+  if (a.tipo === "foto") {
+    const img = h("img", { class: "archivo-mini", alt: "" });
+    urlDeArchivo(a).then((u) => (img.src = u)).catch(() => {});
+    icono = img;
+  } else if (a.tipo === "voz") {
+    const sonando = audioSonando?.id === a.id && !audioSonando.audio.paused;
+    icono = h("button", {
+      type: "button", class: "archivo-play" + (sonando ? " sonando" : ""), "aria-label": sonando ? "Pausar" : "Escuchar",
+      onclick: (e) => { e.stopPropagation(); alternarAudio(a); },
+    }, sonando ? "❚❚" : "▶");
+  } else {
+    icono = h("span", { class: "archivo-icono" + (a.tipo === "pdf" ? " pdf" : "") }, a.tipo === "pdf" ? "PDF" : "DOC");
+  }
+  const detalle = a.tipo === "voz"
+    ? h("span", { class: "archivo-detalle" }, onda(a.id), a.duracion ? duracionLegible(a.duracion) : tamanoLegible(a.tamano))
+    : h("small", {}, `${tamanoLegible(a.tamano)} · ${fechaCorta(a.creado)}`);
+  return h("div", { class: "archivo", "data-id": a.id, onclick: () => abrirArchivo(a) },
+    icono,
+    h("div", { class: "archivo-texto" }, h("span", { class: "archivo-nombre" }, a.nombre), detalle),
+    h("button", { type: "button", class: "borrar-paso", "aria-label": "Borrar archivo", onclick: (e) => { e.stopPropagation(); borrarArchivo(a.id); } }, "✕"),
+  );
+}
+
+// Pinta la sección de archivos de la tarea abierta. Si se indica un id, ese entra con animación.
+function pintarArchivos(nuevo = null) {
+  if (!tareaViendo) return;
+  const lista = archivosDeTarea.get(tareaViendo) ?? [];
+  const info = $("ver-archivos-info");
+  info.replaceChildren(lista.length ? "Archivos · " : "Archivos", lista.length ? h("span", { class: "contador-salto" }, String(lista.length)) : null);
+  if (nuevo) info.querySelector(".contador-salto")?.animate(
+    [{ transform: "none" }, { transform: "translateY(-3px) scale(1.2)" }, { transform: "none" }], { duration: 400, easing: "cubic-bezier(.34,1.4,.64,1)" });
+  $("ver-archivos").replaceChildren(...lista.map((a) => {
+    const fila = filaArchivo(a);
+    if (a.id !== nuevo) return fila;
+    // El archivo nuevo se abre hueco poco a poco y brilla un momento
+    const caja = h("div", { class: "archivo-entra" }, fila);
+    fila.classList.add("brillo");
+    requestAnimationFrame(() => requestAnimationFrame(() => caja.classList.add("visible")));
+    return caja;
+  }));
+  $("ver-archivos").hidden = !lista.length;
+  $("btn-enviar-ia").hidden = false;
+}
+
+// ---------- Abrir, escuchar ----------
+
+function alternarAudio(a) {
+  if (audioSonando?.id === a.id) {
+    const au = audioSonando.audio;
+    au.paused ? au.play() : au.pause();
+    return pintarArchivos();
+  }
+  audioSonando?.audio.pause();
+  const audio = new Audio();
+  audioSonando = { id: a.id, audio };
+  audio.onended = audio.onpause = audio.onplay = () => pintarArchivos();
+  urlDeArchivo(a).then((u) => { audio.src = u; return audio.play(); })
+    .catch(() => avisar("No se pudo reproducir la nota de voz"));
+}
+
+async function archivoComoFile(a) {
+  const datos = await leerDatosArchivo(a.id);
+  return new File([datos], a.nombre, { type: a.mime });
+}
+
+async function abrirArchivo(a) {
+  if (a.tipo === "foto") {
+    $("visor-img").src = await urlDeArchivo(a);
+    $("visor").showModal();
+    requestAnimationFrame(() => $("visor").classList.add("on"));
+    return;
+  }
+  if (a.tipo === "voz") return alternarAudio(a);
+  abrirAcciones(a.nombre, [
+    { icono: "↗", clase: "azul", texto: "Ver", accion: async () => window.open(await urlDeArchivo(a), "_blank") },
+    { icono: "⇪", clase: "verde", texto: "Compartir o guardar", accion: async () => compartirArchivo(await archivoComoFile(a)) },
+  ]);
+}
+
+function cerrarVisor() {
+  $("visor").classList.remove("on");
+  setTimeout(() => $("visor").open && $("visor").close(), 250);
+}
+$("visor").addEventListener("click", cerrarVisor);
+
+async function compartirArchivo(file) {
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: file.name }); } catch {}
+    return;
+  }
+  // Ordenador sin "compartir": se descarga
+  const a = h("a", { href: URL.createObjectURL(file), download: file.name });
+  document.body.append(a); a.click(); a.remove();
+}
+
+// ---------- Hoja de opciones que sube desde abajo (como en el iPhone) ----------
+
+function abrirAcciones(titulo, opciones) {
+  $("acciones-titulo").textContent = titulo;
+  $("acciones-opciones").replaceChildren(...opciones.map((o) => h("button", {
+    type: "button", class: "accion",
+    onclick: () => { cerrarAcciones(); o.accion(); }, // la acción va en el mismo toque (el iPhone lo exige para la cámara)
+  }, h("span", { class: "accion-icono " + o.clase }, o.icono), o.texto)));
+  if (!$("dialogo-acciones").open) $("dialogo-acciones").showModal();
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    $("hoja-acciones").classList.add("on");
+    $("velo-acciones").classList.add("on");
+  }));
+}
+
+function cerrarAcciones() {
+  $("hoja-acciones").classList.remove("on");
+  $("velo-acciones").classList.remove("on");
+  $("btn-anadir-archivo").classList.remove("abierto");
+  setTimeout(() => { if (!$("hoja-acciones").classList.contains("on") && $("dialogo-acciones").open) $("dialogo-acciones").close(); }, 420);
+}
+$("velo-acciones").addEventListener("click", cerrarAcciones);
+$("dialogo-acciones").addEventListener("cancel", (e) => { e.preventDefault(); cerrarAcciones(); });
+$("acciones-cancelar").addEventListener("click", cerrarAcciones);
+
+$("btn-anadir-archivo").addEventListener("click", () => {
+  $("btn-anadir-archivo").classList.add("abierto");
+  abrirAcciones("Añadir a la tarea", [
+    { icono: "📷", clase: "azul", texto: "Hacer foto", accion: () => $("input-camara").click() },
+    { icono: "▦", clase: "azul", texto: "Elegir de Fotos", accion: () => $("input-fotos").click() },
+    { icono: "PDF", clase: "rojo", texto: "PDF o archivo", accion: () => $("input-archivo").click() },
+    { icono: "●", clase: "naranja", texto: "Grabar nota de voz", accion: empezarGrabacion },
+  ]);
+});
+
+// ---------- Subir fotos y archivos ----------
+
+function cargarImagen(blob) {
+  return new Promise((ok, mal) => {
+    const img = new Image();
+    img.onload = () => ok(img);
+    img.onerror = () => mal(new Error("imagen"));
+    img.src = URL.createObjectURL(blob);
+  });
+}
+
+// Las fotos del móvil se reducen (lado mayor 2000 px) para que ocupen poco y el PDF no pese
+async function comprimirFoto(file) {
+  try {
+    const img = await cargarImagen(file);
+    URL.revokeObjectURL(img.src);
+    const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+    const lienzo = h("canvas");
+    lienzo.width = Math.round(img.naturalWidth * k);
+    lienzo.height = Math.round(img.naturalHeight * k);
+    lienzo.getContext("2d").drawImage(img, 0, 0, lienzo.width, lienzo.height);
+    const blob = await new Promise((ok) => lienzo.toBlob(ok, "image/jpeg", 0.82));
+    return blob && blob.size < file.size ? blob : file;
+  } catch {
+    return file;
+  }
+}
+
+function tipoDe(file) {
+  if (file.type.startsWith("image/")) return "foto";
+  if (file.type.startsWith("audio/") || /\.(m4a|mp3|opus|ogg|wav|aac)$/i.test(file.name)) return "voz";
+  if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) return "pdf";
+  return "otro";
+}
+
+function nombreFoto() {
+  const d = new Date();
+  return `Foto ${d.toLocaleDateString("es-ES", { day: "numeric", month: "short" })} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+async function subirArchivos(files, deCamara = false) {
+  const tarea = tareaViendo;
+  if (!tarea || !files.length) return;
+  let ultimo = null;
+  for (const file of files) {
+    try {
+      const tipo = tipoDe(file);
+      if (file.size > 80e6) { avisar(`“${file.name}” es demasiado grande (máx. 80 MB)`); continue; }
+      const blob = tipo === "foto" ? await comprimirFoto(file) : file;
+      const nombre = tipo === "foto" && (deCamara || /^image\.\w+$/i.test(file.name)) ? nombreFoto()
+        : file.name.replace(/\.(jpe?g|png|heic|webp)$/i, "");
+      ultimo = await guardarArchivo(tarea, { tipo, nombre, blob, mime: blob.type || file.type });
+      if (tareaViendo === tarea) pintarArchivos(ultimo.id);
+    } catch {
+      avisar("No se pudo guardar el archivo. ¿Queda espacio en el dispositivo?");
+    }
+  }
+  if (ultimo) { vibrar(); pintar(); }
+}
+
+$("input-camara").addEventListener("change", (e) => { subirArchivos([...e.target.files], true); e.target.value = ""; });
+$("input-fotos").addEventListener("change", (e) => { subirArchivos([...e.target.files]); e.target.value = ""; });
+$("input-archivo").addEventListener("change", (e) => { subirArchivos([...e.target.files]); e.target.value = ""; });
+
+// ---------- Grabar notas de voz ----------
+
+let grabacion = null;
+
+async function empezarGrabacion() {
+  if (grabacion) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    return avisar("Este dispositivo no permite grabar desde la app");
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    return avisar("Sin permiso para el micrófono. Actívalo en Ajustes del iPhone");
+  }
+  const tipo = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
+  const rec = new MediaRecorder(stream, tipo ? { mimeType: tipo } : undefined);
+  const g = { rec, stream, trozos: [], inicio: Date.now(), tarea: tareaViendo, guardar: true };
+  rec.ondataavailable = (e) => e.data.size && g.trozos.push(e.data);
+  rec.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    clearInterval(g.reloj);
+    const segundos = (Date.now() - g.inicio) / 1000;
+    if (!g.guardar || segundos < 1 || !g.trozos.length) return;
+    const mime = (rec.mimeType || tipo || "audio/mp4").split(";")[0];
+    const blob = new Blob(g.trozos, { type: mime });
+    try {
+      const d = new Date(g.inicio);
+      const info = await guardarArchivo(g.tarea, {
+        tipo: "voz", blob, mime, duracion: segundos,
+        nombre: `Nota de voz ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`,
+      });
+      if (tareaViendo === g.tarea) pintarArchivos(info.id);
+      vibrar(); pintar();
+    } catch {
+      avisar("No se pudo guardar la nota de voz");
+    }
+  };
+  rec.start(1000);
+  grabacion = g;
+  $("grabando-tiempo").textContent = "0:00";
+  g.reloj = setInterval(() => ($("grabando-tiempo").textContent = duracionLegible((Date.now() - g.inicio) / 1000)), 500);
+  $("grabando").hidden = false;
+  requestAnimationFrame(() => $("grabando").classList.add("on"));
+  vibrar();
+}
+
+function pararGrabacion(guardar = true) {
+  if (!grabacion) return;
+  grabacion.guardar = guardar;
+  if (grabacion.rec.state !== "inactive") grabacion.rec.stop();
+  grabacion = null;
+  $("grabando").classList.remove("on");
+  setTimeout(() => ($("grabando").hidden = true), 300);
+}
+
+$("btn-parar-grabacion").addEventListener("click", () => pararGrabacion(true));
+$("btn-cancelar-grabacion").addEventListener("click", () => pararGrabacion(false));
+// Si se cierra la tarea mientras se graba, se guarda lo grabado
+$("dialogo-ver").addEventListener("close", () => {
+  pararGrabacion(true);
+  cerrarAcciones();
+  audioSonando?.audio.pause();
+  if ($("visor").open) $("visor").close();
+});
+
+// ---------- Enviar a la IA: un solo PDF con todo ----------
+
+let promesaPdfLib = null;
+function cargarPdfLib() {
+  promesaPdfLib ??= new Promise((ok, mal) => {
+    const s = h("script", { src: "/vendor/pdf-lib.min.js" });
+    s.onload = () => ok(window.PDFLib);
+    s.onerror = () => { promesaPdfLib = null; mal(new Error("pdf-lib")); };
+    document.head.append(s);
+  });
+  return promesaPdfLib;
+}
+
+const limpiarNombre = (s) => s.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+
+async function crearPdfTarea(tareaId) {
+  const { PDFDocument, StandardFonts, rgb } = await cargarPdfLib();
+  const t = db.tareas[tareaId];
+  const lista = db.proyectos[t.proyecto_id];
+  const archivos = [...(archivosDeTarea.get(tareaId) ?? [])].sort((a, b) => a.creado - b.creado);
+  const doc = await PDFDocument.create();
+  doc.setTitle(`${lista?.nombre ?? "Tareas"} - ${t.titulo}`);
+  const normal = await doc.embedFont(StandardFonts.Helvetica);
+  const negrita = await doc.embedFont(StandardFonts.HelveticaBold);
+  const [AN, AL, M] = [595, 842, 50]; // A4 en puntos y margen
+  const gris = rgb(0.45, 0.48, 0.53);
+
+  // Las fuentes del PDF no tienen emojis ni símbolos raros: se quitan
+  const texto = (s) => [...String(s ?? "")].filter((c) => { try { normal.encodeText(c); return true; } catch { return false; } }).join("");
+
+  let pagina = doc.addPage([AN, AL]), y = AL - M;
+  const nuevaPagina = () => { pagina = doc.addPage([AN, AL]); y = AL - M; };
+  const escribir = (s, { tam = 11, fuente = normal, color = rgb(0.1, 0.1, 0.12), sangria = 0, espacio = 4 } = {}) => {
+    for (const parrafo of texto(s).split("\n")) {
+      let linea = "";
+      const salida = [];
+      for (const palabra of parrafo.split(" ")) {
+        const prueba = linea ? linea + " " + palabra : palabra;
+        if (fuente.widthOfTextAtSize(prueba, tam) > AN - 2 * M - sangria && linea) { salida.push(linea); linea = palabra; }
+        else linea = prueba;
+      }
+      salida.push(linea);
+      for (const l of salida) {
+        if (y < M + tam) nuevaPagina();
+        y -= tam;
+        pagina.drawText(l, { x: M + sangria, y, size: tam, font: fuente, color });
+        y -= tam * 0.45;
+      }
+    }
+    y -= espacio;
+  };
+
+  // Portada: la tarea, sus notas, sus pasos y la lista de archivos
+  escribir(t.titulo, { tam: 20, fuente: negrita, espacio: 2 });
+  escribir(`${lista?.nombre ?? "Sin lista"} · ${new Date().toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })}`, { tam: 10, color: gris, espacio: 14 });
+  if (t.notas) { escribir("Notas", { tam: 13, fuente: negrita }); escribir(t.notas, { espacio: 12 }); }
+  const pasos = pasosDe(tareaId);
+  if (pasos.length) {
+    escribir("Pasos", { tam: 13, fuente: negrita });
+    pasos.forEach((p) => escribir(`${p.completada ? "[x]" : "[  ]"} ${p.titulo}`, { sangria: 8, espacio: 1 }));
+    y -= 10;
+  }
+  const fallidos = [];
+  if (archivos.length) {
+    escribir("Material", { tam: 13, fuente: negrita });
+    for (const a of archivos) {
+      const que = { foto: "Foto", pdf: "PDF", voz: "Nota de voz", otro: "Archivo" }[a.tipo];
+      escribir(`- ${que}: ${a.nombre}${a.duracion ? ` (${duracionLegible(a.duracion)})` : ""}`, { sangria: 8, espacio: 1 });
+      if (a.tipo === "voz") escribir("Transcripción: pendiente (la app aún no transcribe las notas de voz).", { sangria: 18, tam: 9.5, color: gris, espacio: 1 });
+    }
+  }
+
+  // Después, cada foto en su página y cada PDF entero, en el orden en que se añadieron
+  for (const a of archivos) {
+    try {
+      const datos = await leerDatosArchivo(a.id);
+      if (a.tipo === "foto") {
+        let imagen;
+        if (a.mime === "image/png") imagen = await doc.embedPng(datos);
+        else if (a.mime === "image/jpeg") imagen = await doc.embedJpg(datos);
+        else imagen = await doc.embedJpg(await (await comprimirFoto(new Blob([datos], { type: a.mime }))).arrayBuffer());
+        nuevaPagina();
+        escribir(`${a.nombre} · ${fechaCorta(a.creado)}`, { tam: 10, color: gris, espacio: 6 });
+        const k = Math.min((AN - 2 * M) / imagen.width, (y - M) / imagen.height, 1.5);
+        const w = imagen.width * k, alto = imagen.height * k;
+        pagina.drawImage(imagen, { x: (AN - w) / 2, y: y - alto, width: w, height: alto });
+      } else if (a.tipo === "pdf") {
+        const origen = await PDFDocument.load(datos, { ignoreEncryption: true });
+        (await doc.copyPages(origen, origen.getPageIndices())).forEach((p) => doc.addPage(p));
+      }
+    } catch {
+      fallidos.push(a.nombre);
+    }
+  }
+  if (fallidos.length) {
+    nuevaPagina();
+    escribir("No se pudieron incluir:", { fuente: negrita });
+    fallidos.forEach((n) => escribir(`- ${n}`, { sangria: 8 }));
+  }
+  return doc.save();
+}
+
+$("btn-enviar-ia").addEventListener("click", async () => {
+  const boton = $("btn-enviar-ia");
+  if (boton.disabled || !tareaViendo) return;
+  boton.disabled = true;
+  boton.textContent = "Preparando el PDF…";
+  try {
+    const t = db.tareas[tareaViendo];
+    const lista = db.proyectos[t.proyecto_id];
+    const bytes = await crearPdfTarea(tareaViendo);
+    const nombre = `${limpiarNombre(lista ? `${lista.nombre} - ${t.titulo}` : t.titulo) || "Tarea"}.pdf`;
+    const file = new File([bytes], nombre, { type: "application/pdf" });
+    // El iPhone solo deja compartir justo después de un toque: por eso se pide uno más
+    abrirAcciones(`${nombre} · ${tamanoLegible(file.size)}`, [
+      { icono: "✦", clase: "negro", texto: "Compartir con la IA", accion: () => compartirArchivo(file) },
+      { icono: "↗", clase: "azul", texto: "Ver el PDF", accion: () => window.open(URL.createObjectURL(file), "_blank") },
+    ]);
+  } catch {
+    avisar("No se pudo crear el PDF");
+  } finally {
+    boton.disabled = false;
+    boton.textContent = "✦ Enviar a la IA";
+  }
+});
+
 // ---------- Arranque ----------
 
 aplicarAjustes();
 cargarAjustesCompartidos();
 pintar(); // siempre empieza en el inicio
+cargarArchivos().then(pintar); // los archivos están en el dispositivo; al cargarlos aparecen sus 📎
 mostrarEstadoSync();
 sincronizar();
 
