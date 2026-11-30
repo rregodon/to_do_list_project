@@ -935,6 +935,7 @@ $("btn-quitar-foto").addEventListener("click", () => {
 
 $("btn-ajustes").addEventListener("click", () => {
   pintarAjustes();
+  pintarAviso();
   mostrarEstadoSync();
   $("dialogo-ajustes").showModal();
 });
@@ -966,6 +967,119 @@ $("input-foto").addEventListener("change", async (e) => {
     avisar("No se pudo abrir esa imagen");
   }
 });
+
+// ---------- Aviso diario (notificación) ----------
+//
+// Cada dispositivo decide si quiere el aviso y a qué hora. El servidor manda
+// la notificación (ver app/push.py). En el iPhone solo funciona con la app
+// añadida a la pantalla de inicio (iOS 16.4 o posterior).
+
+const HORAS_AVISO = [];
+for (let hh = 6; hh <= 23; hh++) for (const mm of ["00", "30"]) HORAS_AVISO.push(`${String(hh).padStart(2, "0")}:${mm}`);
+ajustes.aviso ??= { activo: false, hora: "08:00" };
+
+const avisosPosibles = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+async function suscripcionActual() {
+  const registro = await navigator.serviceWorker.ready;
+  return registro.pushManager.getSubscription();
+}
+
+async function api(ruta, datos) {
+  const r = await fetch(ruta, {
+    method: datos ? "POST" : "GET",
+    headers: { "Content-Type": "application/json" },
+    body: datos ? JSON.stringify(datos) : undefined,
+  });
+  if (r.status === 401) { location.href = "/login.html"; throw new Error("login"); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `Error ${r.status}`);
+  return r.json();
+}
+
+async function activarAviso() {
+  const permiso = await Notification.requestPermission();
+  if (permiso !== "granted") throw new Error("Sin permiso para notificaciones. Actívalo en Ajustes del iPhone › Notificaciones › Tareas.");
+  const registro = await navigator.serviceWorker.ready;
+  let sus = await registro.pushManager.getSubscription();
+  if (!sus) {
+    const { clave } = await api("/api/push/clave");
+    const bytes = Uint8Array.from(atob(clave.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    sus = await registro.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+  }
+  await enviarSuscripcion(sus);
+}
+
+async function enviarSuscripcion(sus) {
+  const json = sus.toJSON();
+  await api("/api/push/suscribir", { endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth, hora: ajustes.aviso.hora });
+}
+
+async function desactivarAviso() {
+  const sus = await suscripcionActual();
+  if (sus) {
+    await api("/api/push/baja", { endpoint: sus.endpoint }).catch(() => {});
+    await sus.unsubscribe().catch(() => {});
+  }
+}
+
+function notaAviso(texto) { $("nota-aviso").textContent = texto ?? ""; }
+
+function pintarAviso() {
+  const posible = avisosPosibles();
+  $("aviso-activo").checked = posible && ajustes.aviso.activo;
+  $("aviso-activo").disabled = !posible;
+  $("fila-hora-aviso").hidden = $("btn-probar-aviso").hidden = !$("aviso-activo").checked;
+  $("aviso-hora").replaceChildren(...HORAS_AVISO.map((hh) => h("option", { value: hh, selected: hh === ajustes.aviso.hora }, hh)));
+  if (!posible) notaAviso("Para recibir avisos en el iPhone, abre la app desde el icono de la pantalla de inicio.");
+  else if (ajustes.aviso.activo) notaAviso(`Cada día a las ${ajustes.aviso.hora} (puede llegar unos minutos tarde).`);
+  else notaAviso("");
+}
+
+$("aviso-activo").addEventListener("change", async (e) => {
+  const activar = e.target.checked;
+  notaAviso(activar ? "Activando…" : "");
+  try {
+    if (activar) await activarAviso();
+    else await desactivarAviso();
+    ajustes.aviso.activo = activar;
+  } catch (error) {
+    ajustes.aviso.activo = false;
+    pintarAviso();
+    return notaAviso(error.message === "login" ? "" : `No se pudo activar: ${error.message}`);
+  }
+  localStorage.setItem(CLAVE_AJUSTES, JSON.stringify(ajustes));
+  pintarAviso();
+});
+
+$("aviso-hora").addEventListener("change", async (e) => {
+  ajustes.aviso.hora = e.target.value;
+  localStorage.setItem(CLAVE_AJUSTES, JSON.stringify(ajustes));
+  pintarAviso();
+  try {
+    const sus = await suscripcionActual();
+    if (sus) await enviarSuscripcion(sus);
+  } catch (error) { notaAviso(`No se pudo guardar la hora: ${error.message}`); }
+});
+
+$("btn-probar-aviso").addEventListener("click", async () => {
+  notaAviso("Enviando…");
+  try {
+    const sus = await suscripcionActual();
+    if (!sus) throw new Error("vuelve a activar el aviso");
+    await api("/api/push/probar", { endpoint: sus.endpoint });
+    notaAviso("Enviado. Te llegará en unos segundos.");
+  } catch (error) { notaAviso(`No se pudo enviar: ${error.message}`); }
+});
+
+// Al tocar la notificación con la app ya abierta: ir al inicio
+navigator.serviceWorker?.addEventListener("message", (e) => {
+  if (e.data?.tipo === "ir-al-inicio") { document.querySelectorAll("dialog[open]").forEach((d) => d.close()); abrirLista(null); }
+});
+
+// Si el sistema renueva la suscripción, avisar al servidor de la nueva
+if (avisosPosibles() && ajustes.aviso.activo) {
+  suscripcionActual().then((sus) => sus && enviarSuscripcion(sus)).catch(() => {});
+}
 
 // ---------- Teclado del iPhone ----------
 //

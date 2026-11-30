@@ -778,3 +778,11 @@ body.con-foto .boton-vaciar { color: #ff8a80; }
 }
 html.con-teclado .hoja { border-radius: 20px; }
 html.con-teclado .hoja form, html.con-teclado .hoja-contenido { padding-bottom: 14px; }
+
+/* ---------- Aviso diario ---------- */
+.selector-hora {
+  font: inherit; color: var(--acento); background: transparent; border: 0;
+  padding: 4px 0; text-align: right; -webkit-appearance: none; appearance: none;
+}
+.nota-ajustes { color: var(--texto-suave); font-size: 13px; margin: -10px 15px 22px; }
+.nota-ajustes:empty { display: none; }

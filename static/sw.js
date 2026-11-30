@@ -1,6 +1,6 @@
 // Service worker: guarda la app en el dispositivo para que abra al instante
 // (aunque el servidor esté "dormido") y funcione sin conexión.
-const CACHE = "tareas-v14";
+const CACHE = "tareas-v15";
 const ARCHIVOS = ["/", "/index.html", "/styles.css", "/app.js", "/manifest.json", "/icono-180.png", "/icono-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -31,4 +31,31 @@ self.addEventListener("fetch", (e) => {
       return guardada || deRed;
     })
   );
+});
+
+// ---------- Notificaciones (aviso diario) ----------
+
+self.addEventListener("push", (e) => {
+  let aviso = {};
+  try { aviso = e.data ? e.data.json() : {}; } catch {}
+  e.waitUntil(self.registration.showNotification(aviso.titulo || "Tareas", {
+    body: aviso.texto || "",
+    icon: "/icono-512.png",
+    badge: "/icono-180.png",
+    tag: "aviso-diario",
+    data: { url: aviso.url || "/" },
+  }));
+});
+
+// Al tocar la notificación se abre la app (en el inicio)
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || "/", self.location.origin).href;
+  e.waitUntil((async () => {
+    const ventanas = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const v of ventanas) {
+      if ("focus" in v) { v.postMessage({ tipo: "ir-al-inicio" }); return v.focus(); }
+    }
+    return self.clients.openWindow(url);
+  })());
 });

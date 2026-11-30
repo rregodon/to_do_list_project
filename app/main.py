@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth
+from . import auth, push
 from .database import crear_tablas, obtener_sesion
 from .models import Ajuste, Contador, DatosSync, Etiqueta, Proyecto, Tarea
 
@@ -36,6 +36,7 @@ app.add_middleware(
     https_only=auth.EN_INTERNET,
 )
 app.include_router(auth.router)
+app.include_router(push.router)
 
 
 @app.get("/api/salud")

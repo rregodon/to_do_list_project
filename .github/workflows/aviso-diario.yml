@@ -1,0 +1,20 @@
+# Despierta el servidor cada 15 minutos para que mande el aviso diario
+# a la hora que hayas elegido en Ajustes (ver app/push.py).
+# Es gratis porque el repositorio es público.
+name: Aviso diario
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}  # para lanzarlo a mano desde la pestaña Actions
+
+jobs:
+  avisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Pedir al servidor que mande los avisos que tocan
+        run: |
+          # El servidor gratuito puede tardar ~1 minuto en despertar
+          curl -fsS --retry 4 --retry-delay 20 --retry-all-errors --max-time 90 \
+            https://mis-tareas-ly3k.onrender.com/api/push/avisar
