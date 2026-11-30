@@ -405,6 +405,19 @@ function tarjetaCarpeta(c) {
   );
 }
 
+const AL_INICIO = "__inicio__";
+
+function moverListaACarpeta(id, carpetaId) {
+  const l = db.proyectos[id];
+  if (!l || carpetaDe(l) === carpetaId) return pintar();
+  const antes = carpetaDe(l);
+  // Al final de su nuevo sitio
+  guardar("proyectos", { ...l, carpeta_id: carpetaId, orden: Date.now() });
+  vibrar();
+  const destino = carpetaId ? `“${db.proyectos[carpetaId].nombre}”` : "el inicio";
+  avisar(`“${l.nombre}” movida a ${destino}`, () => guardar("proyectos", { ...db.proyectos[id], carpeta_id: antes, orden: l.orden }));
+}
+
 function pintarInicio() {
   const carpeta = carpetaAbierta && db.proyectos[carpetaAbierta];
   $("titulo-inicio").textContent = carpeta ? carpeta.nombre : "Mis listas";
@@ -418,6 +431,17 @@ function pintarInicio() {
     activarArrastre(tarjeta, {
       selector: ".tarjeta-lista[data-id]",
       alOrdenar: (ids) => reordenar("proyectos", ids),
+      // Una lista se puede soltar encima de una carpeta para meterla dentro
+      enCarpeta: !p.carpeta,
+      // Dentro de una carpeta, abajo aparecen "Sacar al inicio" y las otras carpetas
+      bandeja: !p.carpeta && carpeta ? () => ({
+        titulo: "Suelta aquí para moverla",
+        opciones: [
+          { id: AL_INICIO, nombre: "↑ Sacar al inicio", color: "gris" },
+          ...carpetas().filter((c) => c.id !== carpetaAbierta),
+        ],
+      }) : null,
+      alMover: (destino) => moverListaACarpeta(p.id, destino === AL_INICIO ? null : destino),
     });
     return tarjeta;
   });
@@ -521,7 +545,10 @@ function filaTarea(t) {
     activarArrastre(fila, {
       selector: ".fila-tarea[data-id]:not(.completada)",
       mismoGrupo: (otra) => otra.dataset.grupo === fila.dataset.grupo,
-      bandeja: true,
+      bandeja: () => ({
+        titulo: "Suelta en una lista para moverla",
+        opciones: listas().filter((l) => l.id !== listaAbierta),
+      }),
       alOrdenar: (ids) => reordenar("tareas", ids),
       alMover: (listaId) => moverTarea(t.id, listaId),
     });
@@ -769,7 +796,8 @@ function empezarArrastre(el, op, pointerId, x, y) {
   addEventListener("pointermove", moverArrastre);
   addEventListener("pointerup", soltarArrastre);
   addEventListener("pointercancel", cancelarArrastre);
-  if (op.bandeja) mostrarBandeja();
+  $("aviso").hidden = true;
+  if (op.bandeja) mostrarBandeja(op.bandeja());
   vibrar();
 }
 
@@ -780,19 +808,39 @@ function moverArrastre(e) {
 
   // Si llega al borde, la pantalla avanza sola
   if (e.clientY < 90) window.scrollBy(0, -10);
-  else if (e.clientY > innerHeight - 90 && !a.op.bandeja) window.scrollBy(0, 10);
+  else if (e.clientY > innerHeight - 90 && $("bandeja").hidden) window.scrollBy(0, 10);
 
   const debajo = document.elementFromPoint(e.clientX, e.clientY);
-  // ¿Encima de una lista de la bandeja?
-  const chip = debajo?.closest(".chip-lista");
-  document.querySelectorAll(".chip-lista.encima").forEach((c) => c !== chip && c.classList.remove("encima"));
-  a.destino = chip?.dataset.id ?? null;
-  if (chip) { chip.classList.add("encima"); return; }
+  // ¿Encima de una opción de la bandeja, o (si es una lista) en el centro de una carpeta?
+  let objetivo = debajo?.closest(".chip-lista");
+  if (!objetivo && a.op.enCarpeta) {
+    const carpeta = debajo?.closest(".tarjeta-carpeta");
+    if (carpeta && carpeta !== a.el) {
+      // Solo la parte central: por los bordes sigue sirviendo para ordenar
+      const r = carpeta.getBoundingClientRect();
+      const mx = r.width * 0.18, my = r.height * 0.18;
+      if (e.clientX > r.left + mx && e.clientX < r.right - mx && e.clientY > r.top + my && e.clientY < r.bottom - my) objetivo = carpeta;
+    }
+  }
+  document.querySelectorAll(".chip-lista.encima, .tarjeta-carpeta.encima").forEach((c) => c !== objetivo && c.classList.remove("encima"));
+  a.fantasma.classList.toggle("entrando", !!objetivo?.classList.contains("tarjeta-carpeta"));
+  // Sobre la bandeja de abajo, el recuadro se hace pequeño y sube para no tapar las opciones
+  const bandeja = $("bandeja");
+  a.fantasma.classList.toggle("sobre-bandeja", !bandeja.hidden && e.clientY > bandeja.getBoundingClientRect().top - 40);
+  a.destino = objetivo?.dataset.id ?? null;
+  if (objetivo) { objetivo.classList.add("encima"); return; }
 
   // ¿Encima de otro elemento? Se cambia de sitio
   const otro = debajo?.closest(a.op.selector);
   if (!otro || otro === a.el || otro.parentElement !== a.el.parentElement) return;
   if (a.op.mismoGrupo && !a.op.mismoGrupo(otro)) return;
+  // Al llevar una lista hacia una carpeta se pasa por su borde: solo se cambian
+  // de sitio si te quedas un momento ahí (si no, la carpeta se movería y no podrías soltarla dentro)
+  if (a.op.enCarpeta && otro.classList.contains("tarjeta-carpeta")) {
+    if (a.bordeDe !== otro) { a.bordeDe = otro; a.bordeDesde = performance.now(); return; }
+    if (performance.now() - a.bordeDesde < 450) return;
+  }
+  a.bordeDe = null;
   const hermanos = [...a.el.parentElement.children];
   if (hermanos.indexOf(a.el) < hermanos.indexOf(otro)) otro.after(a.el);
   else otro.before(a.el);
@@ -809,6 +857,7 @@ function soltarArrastre(e) {
   removeEventListener("pointercancel", cancelarArrastre);
   a.fantasma.remove();
   a.el.classList.remove("hueco");
+  document.querySelectorAll(".encima").forEach((c) => c.classList.remove("encima"));
   $("bandeja").hidden = true;
   // Que el "clic" al soltar no abra la lista o la tarea
   const parar = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
@@ -821,10 +870,10 @@ function soltarArrastre(e) {
   a.op.alOrdenar(ids);
 }
 
-function mostrarBandeja() {
-  const otras = listas().filter((l) => l.id !== listaAbierta);
-  if (!otras.length) return;
-  $("bandeja-listas").replaceChildren(...otras.map((l) =>
+function mostrarBandeja({ titulo, opciones }) {
+  if (!opciones.length) return;
+  $("bandeja-titulo").textContent = titulo;
+  $("bandeja-listas").replaceChildren(...opciones.map((l) =>
     h("div", { class: "chip-lista", "data-id": l.id, style: `--c:${colorCss(l.color)}` }, l.nombre)));
   $("bandeja").hidden = false;
 }

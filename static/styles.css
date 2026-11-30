@@ -855,3 +855,9 @@ html .carpeta-diagonal {
 .paso-nuevo input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: 17px; padding: 0; }
 html[data-texto="grande"] .pasos-tarea .paso, html[data-texto="grande"] .paso-nuevo input { font-size: 20px; }
 html[data-texto="enorme"] .pasos-tarea .paso, html[data-texto="enorme"] .paso-nuevo input { font-size: 23px; }
+
+/* ---------- Arrastrar una lista a una carpeta ---------- */
+.tarjeta-carpeta { transition: transform .15s ease; }
+.tarjeta-carpeta.encima { transform: scale(1.07); outline: 3px solid color-mix(in srgb, var(--c) 70%, white); outline-offset: 2px; }
+.fantasma.entrando { transform: scale(.7) !important; opacity: .85; transition: transform .15s, opacity .15s; }
+.fantasma.sobre-bandeja { transform: translateY(-70%) scale(.4) !important; opacity: .9; transition: transform .15s, opacity .15s; }
