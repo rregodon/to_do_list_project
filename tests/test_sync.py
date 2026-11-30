@@ -86,3 +86,31 @@ def test_ajustes_se_comparten(cliente):
     assert sync(cliente)["ajustes"][0]["valor"]["texto"] == "grande"
     enorme = {**ajuste, "valor": {"x": "a" * 5000}}
     assert cliente.post("/api/sync", json={"ajustes": [enorme]}).status_code == 422
+
+
+def test_carpetas_y_subtareas(cliente):
+    carpeta = {"id": "c1", "nombre": "Trabajo", "carpeta": True, "actualizado": 1000}
+    lista = {"id": "p1", "nombre": "Reuniones", "carpeta_id": "c1", "actualizado": 1000}
+    paso = tarea(id="t2", padre_id="t1", proyecto_id="p1")
+    sync(cliente, proyectos=[carpeta, lista], tareas=[tarea(proyecto_id="p1"), paso])
+    r = sync(cliente)
+    proyectos = {p["id"]: p for p in r["proyectos"]}
+    assert proyectos["c1"]["carpeta"] is True and proyectos["p1"]["carpeta_id"] == "c1"
+    assert {t["id"]: t["padre_id"] for t in r["tareas"]} == {"t1": None, "t2": "t1"}
+
+
+def test_migracion_anade_columnas_nuevas(tmp_path, monkeypatch):
+    """Una base de datos creada por la versión anterior recibe las columnas nuevas."""
+    import sqlite3
+    from sqlmodel import create_engine as crear
+    from app import database
+    ruta = tmp_path / "vieja.db"
+    con = sqlite3.connect(ruta)
+    con.execute("CREATE TABLE proyecto (id VARCHAR PRIMARY KEY, actualizado BIGINT, borrado BOOLEAN, nombre VARCHAR, color VARCHAR, orden FLOAT, version INTEGER)")
+    con.execute("CREATE TABLE etiqueta (id VARCHAR PRIMARY KEY, actualizado BIGINT, borrado BOOLEAN, nombre VARCHAR, color VARCHAR, orden FLOAT, version INTEGER)")
+    con.execute("INSERT INTO proyecto VALUES ('p1', 1, 0, 'Casa', 'azul', 0, 1)")
+    con.commit(); con.close()
+    monkeypatch.setattr(database, "engine", crear(f"sqlite:///{ruta}"))
+    database.crear_tablas()
+    con = sqlite3.connect(ruta)
+    assert con.execute("SELECT carpeta, carpeta_id FROM proyecto").fetchone() == (0, None)

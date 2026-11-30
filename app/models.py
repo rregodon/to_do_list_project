@@ -39,6 +39,8 @@ class ProyectoBase(Comun):
     nombre: str = Field(min_length=1, max_length=100)
     color: str = "azul"
     orden: float = 0
+    carpeta: bool = False  # True = es una carpeta que agrupa listas
+    carpeta_id: str | None = Field(default=None, max_length=40)  # carpeta en la que está esta lista
 
     @field_validator("color")
     @classmethod

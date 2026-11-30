@@ -786,3 +786,72 @@ html.con-teclado .hoja form, html.con-teclado .hoja-contenido { padding-bottom: 
 }
 .nota-ajustes { color: var(--texto-suave); font-size: 13px; margin: -10px 15px 22px; }
 .nota-ajustes:empty { display: none; }
+
+/* ---------- Carpetas ---------- */
+.pantalla.en-carpeta .cabecera { flex-wrap: wrap; }
+.pantalla.en-carpeta .cabecera h1 { order: 3; width: 100%; margin-top: 8px; overflow-wrap: anywhere; }
+.tarjeta-carpeta { position: relative; }
+/* A1·1: como una lista, con un icono de cuadrícula en la esquina */
+.icono-carpeta { position: absolute; top: 14px; right: 14px; width: 22px; height: 22px; opacity: .6; }
+.icono-carpeta svg { width: 100%; height: 100%; display: block; }
+/* A3·2: ancha, con sus listas en mini recuadros */
+.carpeta-ancha { grid-column: 1 / -1; aspect-ratio: auto; min-height: 0; justify-content: flex-start; gap: 10px; }
+.mini-listas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.mini-lista {
+  border-radius: 14px; padding: 8px 10px; text-align: left; cursor: pointer;
+  background: color-mix(in srgb, var(--m) 32%, transparent);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .5);
+}
+.mini-lista b { display: block; font-size: 19px; line-height: 1.15; }
+.mini-lista span { display: block; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A4·1 y A4·2: recuadros que asoman por detrás (arriba, o abajo a la derecha) */
+.rejilla:has(.carpeta-apilada) { padding-top: 8px; row-gap: 22px; }
+.rejilla:has(.carpeta-diagonal) { row-gap: 24px; column-gap: 22px; }
+.carpeta-apilada, .carpeta-diagonal { overflow: visible !important; }
+html .carpeta-apilada {
+  box-shadow:
+    0 -8px 0 -4px color-mix(in srgb, var(--c) 50%, rgb(255 255 255 / .5)),
+    0 -8px 0 -3px rgb(255 255 255 / .85),
+    0 -16px 0 -9px color-mix(in srgb, var(--c) 32%, rgb(255 255 255 / .45)),
+    0 -16px 0 -8px rgb(255 255 255 / .7),
+    0 8px 22px rgb(0 0 0 / .12) !important;
+}
+html .carpeta-diagonal {
+  box-shadow:
+    7px 7px 0 -3px color-mix(in srgb, var(--c) 50%, rgb(255 255 255 / .5)),
+    7px 7px 0 -2px rgb(255 255 255 / .85),
+    14px 14px 0 -7px color-mix(in srgb, var(--c) 32%, rgb(255 255 255 / .45)),
+    14px 14px 0 -6px rgb(255 255 255 / .7),
+    0 8px 22px rgb(0 0 0 / .12) !important;
+}
+.segmentos-anchos { flex: 1; display: flex; }
+.segmentos-anchos button { flex: 1; padding-left: 4px; padding-right: 4px; }
+
+/* ---------- Pasos (subtareas) ---------- */
+.contador-pasos {
+  flex-shrink: 0; font-size: 13px; font-weight: 600; color: var(--texto-suave);
+  padding: 2px 8px; border-radius: 8px; background: color-mix(in srgb, var(--texto) 7%, transparent);
+}
+.contador-pasos.todos { color: var(--verde); }
+.pasos-tarea { margin-bottom: 14px; }
+.pasos-tarea .paso, .paso-nuevo {
+  display: flex; align-items: center; gap: 12px; padding: 12px 15px; min-height: 52px; font-size: 17px;
+}
+.pasos-tarea .paso + .paso, .paso-nuevo { border-top: 1px solid var(--separador); }
+#ver-pasos:empty + .paso-nuevo { border-top: 0; }
+.check-paso {
+  width: 24px; height: 24px; flex-shrink: 0; border-radius: 7px;
+  border: 2px solid var(--color-lista, var(--acento)); display: grid; place-items: center; color: #fff;
+  transition: background .12s, transform .12s;
+}
+.check-paso svg { opacity: 0; transition: opacity .12s; }
+.check-paso.hecha { background: var(--color-lista, var(--acento)); }
+.check-paso.hecha svg { opacity: 1; }
+.check-paso:active { transform: scale(.9); }
+.paso-texto { flex: 1; min-width: 0; overflow-wrap: anywhere; cursor: pointer; transition: color .15s; }
+.paso.hecho .paso-texto { color: var(--texto-suave); text-decoration: line-through; }
+.borrar-paso { color: var(--texto-suave); font-size: 14px; opacity: .55; padding: 6px; margin-right: -6px; }
+.fantasma-paso { border-style: dashed; border-color: var(--texto-suave); opacity: .5; }
+.paso-nuevo input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: 17px; padding: 0; }
+html[data-texto="grande"] .pasos-tarea .paso, html[data-texto="grande"] .paso-nuevo input { font-size: 20px; }
+html[data-texto="enorme"] .pasos-tarea .paso, html[data-texto="enorme"] .paso-nuevo input { font-size: 23px; }

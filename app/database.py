@@ -6,7 +6,7 @@ DATABASE_URL con la dirección que te da Neon.
 """
 import os
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlmodel import Session, SQLModel, create_engine
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///tareas.db")
@@ -31,8 +31,22 @@ COLUMNAS_GRANDES = {
 }
 
 
+# Columnas añadidas después de crear las tablas (create_all no las añade solo)
+COLUMNAS_NUEVAS = {
+    "proyecto": {"carpeta": "BOOLEAN NOT NULL DEFAULT FALSE", "carpeta_id": "VARCHAR(40)"},
+    "etiqueta": {"carpeta": "BOOLEAN NOT NULL DEFAULT FALSE", "carpeta_id": "VARCHAR(40)"},
+}
+
+
 def crear_tablas():
     SQLModel.metadata.create_all(engine)
+    inspector = inspect(engine)
+    with engine.begin() as conexion:
+        for tabla, columnas in COLUMNAS_NUEVAS.items():
+            existentes = {c["name"] for c in inspector.get_columns(tabla)}
+            for columna, tipo in columnas.items():
+                if columna not in existentes:
+                    conexion.execute(text(f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}"))
     if engine.dialect.name == "postgresql":
         # Arregla las tablas creadas por la primera versión (con INTEGER)
         with engine.begin() as conexion:

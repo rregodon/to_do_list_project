@@ -178,7 +178,7 @@ const FONDOS = {
 };
 
 // Lo que se comparte entre dispositivos
-const COMPARTIDOS = ["temaElegido", "estilo", "variante", "fondo", "tema", "muestra", "recuadros", "texto"];
+const COMPARTIDOS = ["temaElegido", "estilo", "variante", "fondo", "tema", "muestra", "recuadros", "texto", "carpetas"];
 
 const ajustes = leerJSON(CLAVE_AJUSTES, {
   estilo: "cristal", variante: "liquido", recuadros: "cristal", temaElegido: "Glaciar", tema: "claro",
@@ -275,17 +275,47 @@ const ICONO_CHECK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none"
 
 const SIN_LISTA = "__sin_lista__"; // tareas antiguas que no están en ninguna lista
 
+const porOrden = (a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre);
+
+// Listas de verdad (sin carpetas)
 function listas() {
-  return vivos("proyectos").sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre));
+  return vivos("proyectos").filter((p) => !p.carpeta).sort(porOrden);
 }
 
+function carpetas() {
+  return vivos("proyectos").filter((p) => p.carpeta).sort(porOrden);
+}
+
+// Carpeta en la que está una lista (null si está en el inicio o su carpeta ya no existe)
+function carpetaDe(l) {
+  const c = l.carpeta_id && db.proyectos[l.carpeta_id];
+  return c && !c.borrado && c.carpeta ? c.id : null;
+}
+
+// Lo que se ve en una pantalla: en el inicio, carpetas y listas sueltas; dentro de una carpeta, sus listas
+function elementosDe(carpetaId) {
+  return vivos("proyectos").filter((p) => (p.carpeta ? !carpetaId : carpetaDe(p) === carpetaId)).sort(porOrden);
+}
+
+function listasDeCarpeta(id) {
+  return listas().filter((l) => carpetaDe(l) === id);
+}
+
+// Tareas de una lista (sin contar las subtareas, que van dentro de su tarea)
 function tareasDeLista(id) {
-  return vivos("tareas").filter((t) => (id === SIN_LISTA ? !t.proyecto_id || !db.proyectos[t.proyecto_id] || db.proyectos[t.proyecto_id].borrado : t.proyecto_id === id));
+  return vivos("tareas").filter((t) => !t.padre_id && (id === SIN_LISTA ? !t.proyecto_id || !db.proyectos[t.proyecto_id] || db.proyectos[t.proyecto_id].borrado : t.proyecto_id === id));
+}
+
+// Pasos (subtareas) de una tarea: primero los pendientes, los hechos al final
+function pasosDe(id) {
+  return vivos("tareas").filter((t) => t.padre_id === id)
+    .sort((a, b) => (a.completada ? 1 : 0) - (b.completada ? 1 : 0) || ordenDe(a) - ordenDe(b));
 }
 
 // ---------- Pantallas ----------
 
 let listaAbierta = null; // id de la lista abierta, o null en la pantalla de inicio
+let carpetaAbierta = null; // id de la carpeta abierta en la pantalla de inicio
 
 function abrirLista(id) {
   listaAbierta = id;
@@ -297,35 +327,94 @@ function abrirLista(id) {
 
 $("btn-volver").addEventListener("click", () => abrirLista(null));
 
+function abrirCarpeta(id) {
+  carpetaAbierta = id;
+  window.scrollTo(0, 0);
+  pintar();
+}
+
+$("btn-volver-carpeta").addEventListener("click", () => abrirCarpeta(null));
+$("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAbierta));
+
 function pintar() {
   if (arrastre) return; // no redibujar a mitad de un arrastre (se redibuja al soltar)
   if (listaAbierta && listaAbierta !== SIN_LISTA && !db.proyectos[listaAbierta]?.nombre) listaAbierta = null;
   if (listaAbierta && db.proyectos[listaAbierta]?.borrado) listaAbierta = null;
+  if (carpetaAbierta && (!db.proyectos[carpetaAbierta] || db.proyectos[carpetaAbierta].borrado)) carpetaAbierta = null;
+  if ($("dialogo-ver").open && tareaViendo && !pausaPasos) pintarPasos();
   $("pantalla-inicio").hidden = !!listaAbierta;
   $("pantalla-lista").hidden = !listaAbierta;
   if (listaAbierta) pintarLista();
   else pintarInicio();
 }
 
-function pintarInicio() {
-  const tarjetas = listas().map((l) => {
-    const pendientes = tareasDeLista(l.id).filter((t) => !t.completada);
-    const importantes = pendientes.filter((t) => t.prioridad === 1).length;
-    const total = tareasDeLista(l.id).length;
-    const hecho = total ? Math.round(((total - pendientes.length) / total) * 100) : 0;
-    const tarjeta = h("button", {
-      class: "tarjeta-lista",
-      "data-id": l.id,
-      style: `--c:${colorCss(l.color)};background:var(--c)`,
-      onclick: () => abrirLista(l.id),
-    },
-      h("span", { class: "contador" }, String(pendientes.length)),
-      h("span", {},
-        h("div", { class: "nombre" }, l.nombre),
-        importantes ? h("div", { class: "sub" }, `★ ${importantes} importante${importantes > 1 ? "s" : ""}`) : null,
-        h("div", { class: "progreso" }, h("i", { style: `width:${hecho}%` })),
-      ),
+function pendientesDe(l) {
+  return tareasDeLista(l.id).filter((t) => !t.completada);
+}
+
+function tarjetaLista(l) {
+  const pendientes = pendientesDe(l);
+  const importantes = pendientes.filter((t) => t.prioridad === 1).length;
+  const total = tareasDeLista(l.id).length;
+  const hecho = total ? Math.round(((total - pendientes.length) / total) * 100) : 0;
+  return h("button", {
+    class: "tarjeta-lista",
+    "data-id": l.id,
+    style: `--c:${colorCss(l.color)};background:var(--c)`,
+    onclick: () => abrirLista(l.id),
+  },
+    h("span", { class: "contador" }, String(pendientes.length)),
+    h("span", {},
+      h("div", { class: "nombre" }, l.nombre),
+      importantes ? h("div", { class: "sub" }, `★ ${importantes} importante${importantes > 1 ? "s" : ""}`) : null,
+      h("div", { class: "progreso" }, h("i", { style: `width:${hecho}%` })),
+    ),
+  );
+}
+
+const ICONO_CARPETA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>';
+
+// Recuadro de una carpeta, con el aspecto elegido en Ajustes:
+// normal (icono en la esquina), ancha (sus listas en mini recuadros),
+// apilada (recuadros que asoman por arriba) o diagonal (asoman abajo a la derecha)
+function tarjetaCarpeta(c) {
+  const dentro = listasDeCarpeta(c.id);
+  const pendientes = dentro.reduce((n, l) => n + pendientesDe(l).length, 0);
+  const aspecto = ajustes.carpetas ?? "normal";
+  const texto = `${dentro.length} lista${dentro.length === 1 ? "" : "s"}`;
+  const comun = { "data-id": c.id, "data-carpeta": "", style: `--c:${colorCss(c.color)};background:var(--c)`, onclick: () => abrirCarpeta(c.id) };
+
+  if (aspecto === "ancha") {
+    return h("button", { ...comun, class: "tarjeta-lista tarjeta-carpeta carpeta-ancha" },
+      h("div", { class: "nombre" }, c.nombre),
+      dentro.length
+        ? h("div", { class: "mini-listas" }, dentro.slice(0, 6).map((l) => h("span", {
+            class: "mini-lista", style: `--m:${colorCss(l.color)}`,
+            onclick: (e) => { e.stopPropagation(); carpetaAbierta = c.id; abrirLista(l.id); },
+          }, h("b", {}, String(pendientesDe(l).length)), h("span", {}, l.nombre))))
+        : h("div", { class: "sub" }, "Carpeta vacía"),
     );
+  }
+  return h("button", { ...comun, class: `tarjeta-lista tarjeta-carpeta carpeta-${aspecto}` },
+    aspecto === "normal" ? h("span", { class: "icono-carpeta" }, svg(ICONO_CARPETA)) : null,
+    h("span", { class: "contador" }, String(pendientes)),
+    h("span", {},
+      h("div", { class: "nombre" }, c.nombre),
+      h("div", { class: "sub" }, texto),
+    ),
+  );
+}
+
+function pintarInicio() {
+  const carpeta = carpetaAbierta && db.proyectos[carpetaAbierta];
+  $("titulo-inicio").textContent = carpeta ? carpeta.nombre : "Mis listas";
+  $("titulo-inicio").style.color = carpeta ? colorCss(carpeta.color) : "";
+  $("btn-volver-carpeta").hidden = $("btn-editar-carpeta").hidden = !carpeta;
+  $("btn-ajustes").hidden = !!carpeta;
+  $("pantalla-inicio").classList.toggle("en-carpeta", !!carpeta);
+
+  const tarjetas = elementosDe(carpetaAbierta).map((p) => {
+    const tarjeta = p.carpeta ? tarjetaCarpeta(p) : tarjetaLista(p);
     activarArrastre(tarjeta, {
       selector: ".tarjeta-lista[data-id]",
       alOrdenar: (ids) => reordenar("proyectos", ids),
@@ -334,7 +423,7 @@ function pintarInicio() {
   });
 
   const sueltas = tareasDeLista(SIN_LISTA).filter((t) => !t.completada).length;
-  if (sueltas) {
+  if (sueltas && !carpeta) {
     tarjetas.push(h("button", { class: "tarjeta-lista", style: "--c:var(--gris);background:var(--c)", onclick: () => abrirLista(SIN_LISTA) },
       h("span", { class: "contador" }, String(sueltas)),
       h("span", {}, h("div", { class: "nombre" }, "Sin lista")),
@@ -396,6 +485,14 @@ function pintarLista() {
   $("tareas").replaceChildren(...partes);
 }
 
+// "2/4": pasos hechos de una tarea (solo si tiene pasos)
+function contadorPasos(t) {
+  const pasos = pasosDe(t.id);
+  if (!pasos.length || t.completada) return null;
+  const hechos = pasos.filter((p) => p.completada).length;
+  return h("span", { class: "contador-pasos" + (hechos === pasos.length ? " todos" : "") }, `${hechos}/${pasos.length}`);
+}
+
 function filaTarea(t) {
   const fila = h("div", { class: "fila-tarea" + (t.completada ? " completada" : ""), "data-id": t.id, "data-grupo": t.prioridad === 1 ? "1" : "4" },
     h("div", { class: "detras" },
@@ -411,6 +508,7 @@ function filaTarea(t) {
       h("button", { class: "tarea-cuerpo", onclick: () => verTarea(t.id) },
         h("div", { class: "tarea-titulo" }, t.titulo, t.notas ? h("span", { class: "icono-notas" }, "☰") : null),
       ),
+      contadorPasos(t),
       h("button", {
         class: "estrella" + (t.prioridad === 1 ? " activa" : ""),
         "aria-label": t.prioridad === 1 ? "Quitar importante" : "Marcar como importante",
@@ -750,8 +848,104 @@ function verTarea(id) {
   const creada = new Date(t.creada).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
   $("ver-info").textContent = `Creada el ${creada}` +
     (t.completada && t.completada_en ? ` · hecha el ${new Date(t.completada_en).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}` : "");
+  $("input-paso").value = "";
+  const lista = db.proyectos[t.proyecto_id];
+  $("dialogo-ver").style.setProperty("--color-lista", colorCss(lista?.color ?? "azul"));
+  pintarPasos();
   $("dialogo-ver").showModal();
+  $("dialogo-ver").querySelector(".hoja-contenido").scrollTop = 0;
 }
+
+// ---------- Pasos (subtareas) dentro de una tarea ----------
+//
+// Los pasos son tareas con padre_id = la tarea. Los hechos bajan al final
+// con una animación suave y, al hacer el último, la tarea se completa sola.
+
+let pausaPasos = false; // mientras se anima un paso, que nada más lo redibuje
+
+function pintarPasos(animar = false) {
+  const contenedor = $("ver-pasos");
+  const pasos = pasosDe(tareaViendo);
+  const hechos = pasos.filter((p) => p.completada).length;
+  $("ver-pasos-info").textContent = pasos.length
+    ? `Pasos · ${hechos} de ${pasos.length} hechos`
+    : "Pasos";
+
+  // Animación FLIP: se anota dónde estaba cada paso, se redibuja y se anima desde ahí
+  const antes = new Map([...contenedor.children].map((el) => [el.dataset.id, el.getBoundingClientRect().top]));
+  contenedor.replaceChildren(...pasos.map(filaPaso));
+  if (!animar) return;
+  for (const el of contenedor.children) {
+    const desde = antes.get(el.dataset.id);
+    if (desde === undefined) continue;
+    const dy = desde - el.getBoundingClientRect().top;
+    if (!dy) continue;
+    el.animate([{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }],
+      { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" });
+  }
+}
+
+function filaPaso(p) {
+  return h("div", { class: "paso" + (p.completada ? " hecho" : ""), "data-id": p.id },
+    h("button", {
+      type: "button", class: "check-paso" + (p.completada ? " hecha" : ""),
+      "aria-label": p.completada ? "Marcar como pendiente" : "Hacer paso",
+      onclick: () => alternarPaso(p.id),
+    }, svg(ICONO_CHECK)),
+    h("span", { class: "paso-texto", onclick: () => alternarPaso(p.id) }, p.titulo),
+    h("button", { type: "button", class: "borrar-paso", "aria-label": "Borrar paso", onclick: () => borrarPaso(p.id) }, "✕"),
+  );
+}
+
+function alternarPaso(id) {
+  const p = { ...db.tareas[id], completada: !db.tareas[id].completada };
+  p.completada_en = p.completada ? Date.now() : null;
+  vibrar();
+  // Primero se marca la casilla al instante; luego el paso baja con animación
+  const fila = $("ver-pasos").querySelector(`[data-id="${CSS.escape(id)}"]`);
+  fila?.classList.toggle("hecho", p.completada);
+  fila?.querySelector(".check-paso").classList.toggle("hecha", p.completada);
+  pausaPasos = true;
+  guardar("tareas", p);
+  setTimeout(() => { pausaPasos = false; pintarPasos(true); }, 140);
+
+  // ¿Era el último? La tarea se completa sola. ¿Se desmarca uno? Vuelve a pendiente.
+  const padre = db.tareas[p.padre_id];
+  const pasos = pasosDe(p.padre_id);
+  const todos = pasos.length && pasos.every((x) => x.completada);
+  if (padre && todos && !padre.completada) {
+    setTimeout(() => {
+      guardar("tareas", { ...db.tareas[padre.id], completada: true, completada_en: Date.now() });
+      avisar("¡Todos los pasos hechos! Tarea completada", () => alternarCompletada(padre.id, false));
+    }, 300);
+  } else if (padre && !todos && padre.completada) {
+    guardar("tareas", { ...padre, completada: false, completada_en: null });
+  }
+}
+
+function borrarPaso(id) {
+  const anterior = { ...db.tareas[id] };
+  guardar("tareas", { ...anterior, borrado: true });
+  pintarPasos(true);
+  avisar("Paso borrado", () => { guardar("tareas", { ...anterior, borrado: false }); pintarPasos(true); });
+}
+
+$("form-paso").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const titulo = $("input-paso").value.trim();
+  if (!titulo || !tareaViendo) return;
+  const padre = db.tareas[tareaViendo];
+  guardar("tareas", {
+    id: nuevoId(), titulo, notas: null, proyecto_id: padre.proyecto_id, etiquetas: [], fecha: null,
+    completada: false, completada_en: null, creada: Date.now(), orden: Date.now(), borrado: false,
+    prioridad: 4, recordatorio: null, recurrencia: null, padre_id: padre.id,
+  });
+  // Si la tarea estaba hecha y se añade un paso nuevo, vuelve a pendiente
+  if (padre.completada) guardar("tareas", { ...db.tareas[padre.id], completada: false, completada_en: null });
+  $("input-paso").value = "";
+  pintarPasos(true);
+  $("input-paso").focus(); // para escribir el siguiente paso seguido
+});
 
 $("btn-editar-tarea").addEventListener("click", () => {
   $("dialogo-ver").close();
@@ -819,13 +1013,44 @@ function pintarColoresLista() {
   pintarColores($("colores"), colorElegido, (c) => { colorElegido = c; pintarColoresLista(); });
 }
 
+let tipoElegido = "lista";
+
+function pintarTipo() {
+  segmentos($("segmentos-tipo"), [["lista", "Lista"], ["carpeta", "Carpeta"]], tipoElegido, (v) => {
+    tipoElegido = v;
+    pintarFormLista();
+  }, false);
+}
+
+// Ajusta textos y opciones del formulario según sea lista o carpeta
+function pintarFormLista() {
+  const l = listaEditando ? db.proyectos[listaEditando] : null;
+  const esCarpeta = tipoElegido === "carpeta";
+  const nombre = esCarpeta ? "carpeta" : "lista";
+  $("titulo-form-lista").textContent = (l ? "Editar " : "Nueva ") + nombre;
+  $("form-lista").nombre.placeholder = esCarpeta ? "Nombre de la carpeta" : "Nombre de la lista";
+  $("btn-borrar-lista").textContent = "Borrar " + nombre;
+  // El tipo solo se elige al crear, y en el inicio (no hay carpetas dentro de carpetas)
+  $("grupo-tipo").hidden = !!l || !!carpetaAbierta;
+  // Una lista puede ir dentro de una carpeta
+  const opciones = carpetas();
+  $("grupo-carpeta").hidden = esCarpeta || !opciones.length;
+  $("select-carpeta").replaceChildren(
+    h("option", { value: "" }, "Ninguna (en el inicio)"),
+    ...opciones.map((c) => h("option", { value: c.id }, c.nombre)),
+  );
+  $("select-carpeta").value = l ? (carpetaDe(l) ?? "") : (carpetaAbierta ?? "");
+  pintarTipo();
+}
+
 function abrirFormLista(id) {
   listaEditando = id;
   const l = id ? db.proyectos[id] : null;
-  $("titulo-form-lista").textContent = l ? "Editar lista" : "Nueva lista";
+  tipoElegido = l?.carpeta ? "carpeta" : "lista";
   $("form-lista").nombre.value = l?.nombre ?? "";
   colorElegido = l?.color ?? ajustes.colorDefecto;
   pintarColoresLista();
+  pintarFormLista();
   $("btn-borrar-lista").hidden = !l;
   $("dialogo-lista").showModal();
 }
@@ -835,23 +1060,40 @@ $("btn-editar-lista").addEventListener("click", () => abrirFormLista(listaAbiert
 $("form-lista").addEventListener("submit", (e) => {
   const nombre = e.target.nombre.value.trim();
   if (!nombre) return e.preventDefault();
+  const esCarpeta = tipoElegido === "carpeta";
+  const carpeta_id = esCarpeta ? null : ($("select-carpeta").value || null);
   if (listaEditando) {
-    guardar("proyectos", { ...db.proyectos[listaEditando], nombre, color: colorElegido });
+    guardar("proyectos", { ...db.proyectos[listaEditando], nombre, color: colorElegido, carpeta_id });
   } else {
-    const nueva = { id: nuevoId(), nombre, color: colorElegido, orden: Date.now(), borrado: false };
+    const nueva = { id: nuevoId(), nombre, color: colorElegido, orden: Date.now(), borrado: false, carpeta: esCarpeta, carpeta_id };
     guardar("proyectos", nueva);
-    abrirLista(nueva.id);
+    if (esCarpeta) abrirCarpeta(nueva.id);
+    else { carpetaAbierta = carpeta_id; abrirLista(nueva.id); }
   }
 });
 
 $("btn-borrar-lista").addEventListener("click", () => {
   const l = db.proyectos[listaEditando];
-  const tareas = tareasDeLista(listaEditando);
-  const texto = tareas.length
-    ? `¿Borrar la lista “${l.nombre}” y sus ${tareas.length} tarea(s)?`
+  if (l.carpeta) {
+    // Al borrar una carpeta, sus listas no se pierden: vuelven al inicio
+    const dentro = listasDeCarpeta(l.id);
+    const texto = dentro.length
+      ? `¿Borrar la carpeta “${l.nombre}”? Sus ${dentro.length} lista(s) pasarán al inicio, no se borran.`
+      : `¿Borrar la carpeta “${l.nombre}”?`;
+    if (!confirm(texto)) return;
+    if (dentro.length) guardarVarios("proyectos", dentro.map((x) => ({ ...x, carpeta_id: null })));
+    guardar("proyectos", { ...l, borrado: true });
+    $("dialogo-lista").close();
+    abrirCarpeta(null);
+    return;
+  }
+  const tareas = vivos("tareas").filter((t) => t.proyecto_id === listaEditando);
+  const principales = tareas.filter((t) => !t.padre_id).length;
+  const texto = principales
+    ? `¿Borrar la lista “${l.nombre}” y sus ${principales} tarea(s)?`
     : `¿Borrar la lista “${l.nombre}”?`;
   if (!confirm(texto)) return;
-  for (const t of tareas) guardar("tareas", { ...t, borrado: true });
+  if (tareas.length) guardarVarios("tareas", tareas.map((t) => ({ ...t, borrado: true })));
   guardar("proyectos", { ...l, borrado: true });
   $("dialogo-lista").close();
   abrirLista(null);
@@ -884,11 +1126,11 @@ function elegirTema(nombre, t) {
   guardarAjustes(); pintarAjustes();
 }
 
-function segmentos(contenedor, opciones, actual, alElegir) {
+function segmentos(contenedor, opciones, actual, alElegir, esAjuste = true) {
   contenedor.replaceChildren(
     ...opciones.map(([valor, texto]) => h("button", {
       type: "button", class: actual === valor ? "elegido" : "",
-      onclick: () => { alElegir(valor); guardarAjustes(); pintarAjustes(); },
+      onclick: () => { alElegir(valor); if (esAjuste) { guardarAjustes(); pintarAjustes(); } },
     }, texto))
   );
 }
@@ -915,6 +1157,8 @@ function pintarAjustes() {
 
   segmentos($("segmentos-recuadros"), [["cristal", "Del tema"], ["color", "De color"]],
     ajustes.recuadros ?? "cristal", (v) => (ajustes.recuadros = v));
+  segmentos($("segmentos-carpetas"), [["normal", "Normal"], ["ancha", "Ancha"], ["apilada", "Apilada"], ["diagonal", "Diagonal"]],
+    ajustes.carpetas ?? "normal", (v) => (ajustes.carpetas = v));
   segmentos($("segmentos-texto"), [["normal", "Normal"], ["grande", "Grande"], ["enorme", "Muy grande"]],
     ajustes.texto ?? "normal", (v) => (ajustes.texto = v));
 
@@ -1073,7 +1317,7 @@ $("btn-probar-aviso").addEventListener("click", async () => {
 
 // Al tocar la notificación con la app ya abierta: ir al inicio
 navigator.serviceWorker?.addEventListener("message", (e) => {
-  if (e.data?.tipo === "ir-al-inicio") { document.querySelectorAll("dialog[open]").forEach((d) => d.close()); abrirLista(null); }
+  if (e.data?.tipo === "ir-al-inicio") { document.querySelectorAll("dialog[open]").forEach((d) => d.close()); carpetaAbierta = null; abrirLista(null); }
 });
 
 // Si el sistema renueva la suscripción, avisar al servidor de la nueva
