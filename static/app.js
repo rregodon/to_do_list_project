@@ -364,7 +364,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 27; // igual que el número de la caché en sw.js
+const VERSION_APP = 28; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -1630,10 +1630,16 @@ async function actualizarInfoArchivo(info) {
 async function transcribirNota(info, { aviso = false } = {}) {
   if (info.tipo !== "voz" || transcribiendo.has(info.id) || info.transcripcion) return;
   if (!navigator.onLine) return aviso && avisar("Sin conexión. Se transcribirá cuando vuelva");
-  if (transcripcionActiva === null) {
+  // Se pregunta cada vez que haga falta: así, en cuanto se pone la clave en Render, funciona
+  if (!transcripcionActiva) {
     transcripcionActiva = await api("/api/transcribir/estado").then((r) => r.activo).catch(() => null);
   }
-  if (!transcripcionActiva) return aviso && avisar("La transcripción aún no está activada en el servidor");
+  if (!transcripcionActiva) {
+    pintarArchivos();
+    return aviso && avisar(transcripcionActiva === false
+      ? "El servidor no tiene la clave de Groq (GROQ_API_KEY en Render)"
+      : "No se pudo hablar con el servidor. Prueba en un momento");
+  }
   transcribiendo.add(info.id);
   delete info.transcripcion_error;
   pintarArchivos();
@@ -1755,7 +1761,6 @@ function bloqueTranscripcion(a) {
       },
     }, h("span", {}, a.transcripcion));
   }
-  if (transcripcionActiva === false && !a.transcripcion_error) return null;
   return h("button", {
     type: "button", class: "transcripcion reintentar",
     onclick: (e) => { e.stopPropagation(); delete a.transcripcion_error; transcribirNota(a, { aviso: true }); },

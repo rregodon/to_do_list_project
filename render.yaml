@@ -15,3 +15,5 @@ services:
         sync: false
       - key: SECRET_KEY     # Render la genera automáticamente
         generateValue: true
+      - key: GROQ_API_KEY   # para transcribir notas de voz (console.groq.com)
+        sync: false
