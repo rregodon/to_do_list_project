@@ -1577,7 +1577,7 @@ async function leerDatosArchivo(id) {
 async function urlDeArchivo(info) {
   if (urlsArchivos.has(info.id)) return urlsArchivos.get(info.id);
   const datos = await leerDatosArchivo(info.id);
-  const url = URL.createObjectURL(new Blob([datos], { type: info.mime }));
+  const url = URL.createObjectURL(new Blob([datos], { type: info.tipo === "texto" ? "text/plain;charset=utf-8" : info.mime }));
   urlsArchivos.set(info.id, url);
   return url;
 }
@@ -1675,7 +1675,7 @@ function filaArchivo(a) {
       onclick: (e) => { e.stopPropagation(); alternarAudio(a); },
     }, svg(sonando ? ICONOS.pausa : ICONOS.play));
   } else {
-    icono = h("span", { class: "archivo-icono " + (a.tipo === "pdf" ? "rojo" : "azul") }, svg(ICONOS.doc));
+    icono = h("span", { class: "archivo-icono " + (a.tipo === "pdf" ? "rojo" : a.tipo === "texto" ? "morado" : "azul") }, svg(ICONOS.doc));
   }
   const detalle = a.tipo === "voz"
     ? h("span", { class: "archivo-detalle" }, onda(a.id), a.duracion ? duracionLegible(a.duracion) : tamanoLegible(a.tamano))
@@ -1826,6 +1826,7 @@ function tipoDe(file) {
   if (file.type.startsWith("image/")) return "foto";
   if (file.type.startsWith("audio/") || /\.(m4a|mp3|opus|ogg|wav|aac)$/i.test(file.name)) return "voz";
   if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) return "pdf";
+  if (file.type.startsWith("text/") || /\.(txt|md)$/i.test(file.name)) return "texto";
   return "otro";
 }
 
@@ -1990,7 +1991,7 @@ async function crearPdfTarea(tareaId) {
   if (archivos.length) {
     escribir("Material", { tam: 13, fuente: negrita });
     for (const a of archivos) {
-      const que = { foto: "Foto", pdf: "PDF", voz: "Nota de voz", otro: "Archivo" }[a.tipo];
+      const que = { foto: "Foto", pdf: "PDF", voz: "Nota de voz", texto: "Texto", otro: "Archivo" }[a.tipo];
       escribir(`- ${que}: ${a.nombre}${a.duracion ? ` (${duracionLegible(a.duracion)})` : ""}`, { sangria: 8, espacio: 1 });
       if (a.tipo === "voz") escribir("Transcripción: pendiente (la app aún no transcribe las notas de voz).", { sangria: 18, tam: 9.5, color: gris, espacio: 1 });
     }
@@ -2010,6 +2011,11 @@ async function crearPdfTarea(tareaId) {
         const k = Math.min((AN - 2 * M) / imagen.width, (y - M) / imagen.height, 1.5);
         const w = imagen.width * k, alto = imagen.height * k;
         pagina.drawImage(imagen, { x: (AN - w) / 2, y: y - alto, width: w, height: alto });
+      } else if (a.tipo === "texto") {
+        // El texto se copia tal cual en páginas nuevas
+        nuevaPagina();
+        escribir(a.nombre, { tam: 13, fuente: negrita, espacio: 8 });
+        escribir(new TextDecoder().decode(datos).replace(/\r\n?/g, "\n").replace(/\t/g, "    "), { tam: 10.5 });
       } else if (a.tipo === "pdf") {
         const origen = await PDFDocument.load(datos, { ignoreEncryption: true });
         (await doc.copyPages(origen, origen.getPageIndices())).forEach((p) => doc.addPage(p));
