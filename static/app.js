@@ -1614,6 +1614,24 @@ async function borrarArchivo(id) {
 
 // ---------- Cómo se ven ----------
 
+// Iconos dibujados (estilo cristal: círculo blanco translúcido con el dibujo en color)
+const ICONOS = {
+  camara: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.3l1.4-2h5.6l1.4 2h1.3A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg>',
+  fotos: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.8-4.8L7 19"/></svg>',
+  doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z"/><path d="M14 3.5V8h4.5"/><path d="M8.8 13h6.4M8.8 16.3h4.2"/></svg>',
+  micro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5v3"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.8v12.4a1 1 0 0 0 1.5.86l10.2-6.2a1 1 0 0 0 0-1.72L9.5 4.94A1 1 0 0 0 8 5.8z"/></svg>',
+  pausa: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>',
+  chispa: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.8l1.7 5.1a3 3 0 0 0 1.9 1.9l5.1 1.7-5.1 1.7a3 3 0 0 0-1.9 1.9L12 20.2l-1.7-5.1a3 3 0 0 0-1.9-1.9L3.3 11.5l5.1-1.7a3 3 0 0 0 1.9-1.9z"/></svg>',
+  compartir: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v11M8 7.3l4-3.8 4 3.8"/><path d="M8.5 10.5H7a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1.5"/></svg>',
+  ver: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 12s3.4-6.3 9.2-6.3S21.2 12 21.2 12s-3.4 6.3-9.2 6.3S2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.8"/></svg>',
+};
+
+function textoBotonIA() {
+  $("btn-enviar-ia").replaceChildren(svg(ICONOS.chispa), "Enviar a la IA");
+}
+textoBotonIA();
+
 const ICONO_CLIP = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg>';
 
 // "📎 3" en la fila de la tarea
@@ -1653,11 +1671,11 @@ function filaArchivo(a) {
   } else if (a.tipo === "voz") {
     const sonando = audioSonando?.id === a.id && !audioSonando.audio.paused;
     icono = h("button", {
-      type: "button", class: "archivo-play" + (sonando ? " sonando" : ""), "aria-label": sonando ? "Pausar" : "Escuchar",
+      type: "button", class: "archivo-icono naranja" + (sonando ? " sonando" : ""), "aria-label": sonando ? "Pausar" : "Escuchar",
       onclick: (e) => { e.stopPropagation(); alternarAudio(a); },
-    }, sonando ? "❚❚" : "▶");
+    }, svg(sonando ? ICONOS.pausa : ICONOS.play));
   } else {
-    icono = h("span", { class: "archivo-icono" + (a.tipo === "pdf" ? " pdf" : "") }, a.tipo === "pdf" ? "PDF" : "DOC");
+    icono = h("span", { class: "archivo-icono " + (a.tipo === "pdf" ? "rojo" : "azul") }, svg(ICONOS.doc));
   }
   const detalle = a.tipo === "voz"
     ? h("span", { class: "archivo-detalle" }, onda(a.id), a.duracion ? duracionLegible(a.duracion) : tamanoLegible(a.tamano))
@@ -1720,8 +1738,8 @@ async function abrirArchivo(a) {
   }
   if (a.tipo === "voz") return alternarAudio(a);
   abrirAcciones(a.nombre, [
-    { icono: "↗", clase: "azul", texto: "Ver", accion: async () => window.open(await urlDeArchivo(a), "_blank") },
-    { icono: "⇪", clase: "verde", texto: "Compartir o guardar", accion: async () => compartirArchivo(await archivoComoFile(a)) },
+    { icono: ICONOS.ver, clase: "azul", texto: "Ver", accion: async () => window.open(await urlDeArchivo(a), "_blank") },
+    { icono: ICONOS.compartir, clase: "verde", texto: "Compartir o guardar", accion: async () => compartirArchivo(await archivoComoFile(a)) },
   ]);
 }
 
@@ -1748,7 +1766,7 @@ function abrirAcciones(titulo, opciones) {
   $("acciones-opciones").replaceChildren(...opciones.map((o) => h("button", {
     type: "button", class: "accion",
     onclick: () => { cerrarAcciones(); o.accion(); }, // la acción va en el mismo toque (el iPhone lo exige para la cámara)
-  }, h("span", { class: "accion-icono " + o.clase }, o.icono), o.texto)));
+  }, h("span", { class: "accion-icono " + o.clase }, svg(o.icono)), o.texto)));
   if (!$("dialogo-acciones").open) $("dialogo-acciones").showModal();
   requestAnimationFrame(() => requestAnimationFrame(() => {
     $("hoja-acciones").classList.add("on");
@@ -1769,10 +1787,10 @@ $("acciones-cancelar").addEventListener("click", cerrarAcciones);
 $("btn-anadir-archivo").addEventListener("click", () => {
   $("btn-anadir-archivo").classList.add("abierto");
   abrirAcciones("Añadir a la tarea", [
-    { icono: "📷", clase: "azul", texto: "Hacer foto", accion: () => $("input-camara").click() },
-    { icono: "▦", clase: "azul", texto: "Elegir de Fotos", accion: () => $("input-fotos").click() },
-    { icono: "PDF", clase: "rojo", texto: "PDF o archivo", accion: () => $("input-archivo").click() },
-    { icono: "●", clase: "naranja", texto: "Grabar nota de voz", accion: empezarGrabacion },
+    { icono: ICONOS.camara, clase: "azul", texto: "Hacer foto", accion: () => $("input-camara").click() },
+    { icono: ICONOS.fotos, clase: "morado", texto: "Elegir de Fotos", accion: () => $("input-fotos").click() },
+    { icono: ICONOS.doc, clase: "rojo", texto: "PDF o archivo", accion: () => $("input-archivo").click() },
+    { icono: ICONOS.micro, clase: "naranja", texto: "Grabar nota de voz", accion: empezarGrabacion },
   ]);
 });
 
@@ -2021,14 +2039,14 @@ $("btn-enviar-ia").addEventListener("click", async () => {
     const file = new File([bytes], nombre, { type: "application/pdf" });
     // El iPhone solo deja compartir justo después de un toque: por eso se pide uno más
     abrirAcciones(`${nombre} · ${tamanoLegible(file.size)}`, [
-      { icono: "✦", clase: "negro", texto: "Compartir con la IA", accion: () => compartirArchivo(file) },
-      { icono: "↗", clase: "azul", texto: "Ver el PDF", accion: () => window.open(URL.createObjectURL(file), "_blank") },
+      { icono: ICONOS.chispa, clase: "negro", texto: "Compartir con la IA", accion: () => compartirArchivo(file) },
+      { icono: ICONOS.ver, clase: "azul", texto: "Ver el PDF", accion: () => window.open(URL.createObjectURL(file), "_blank") },
     ]);
   } catch {
     avisar("No se pudo crear el PDF");
   } finally {
     boton.disabled = false;
-    boton.textContent = "✦ Enviar a la IA";
+    textoBotonIA();
   }
 });
 
