@@ -333,7 +333,7 @@ function abrirLista(id) {
   listaAbierta = id;
   $("pantalla-inicio").hidden = !!id;
   $("pantalla-lista").hidden = !id;
-  window.scrollTo(0, 0);
+  irArriba();
   pintar();
   entrarPantalla(id ? 1 : -1);
 }
@@ -351,7 +351,7 @@ $("btn-volver").addEventListener("click", () => abrirLista(null));
 
 function abrirCarpeta(id) {
   carpetaAbierta = id;
-  window.scrollTo(0, 0);
+  irArriba();
   pintar();
   entrarPantalla(id ? 1 : -1);
 }
@@ -364,7 +364,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 29; // igual que el número de la caché en sw.js
+const VERSION_APP = 30; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -2499,6 +2499,31 @@ function recordarCopia() {
   guardarAjustesLocales();
   avisar("Hace más de 2 semanas que no haces copia de tus archivos", hacerCopia, "Hacer copia", 8000);
 }
+
+// ---------- Con una ventana abierta, el fondo queda quieto ----------
+// En el iPhone/iPad, al deslizar dentro de una hoja (o fuera de ella) se movía
+// la pantalla de detrás. Mientras haya alguna abierta, se "congela" en su sitio.
+let scrollCongelado = null;
+// Al cambiar de pantalla, arriba del todo (si hay una ventana abierta, al cerrarla)
+function irArriba() {
+  if (scrollCongelado !== null) scrollCongelado = 0;
+  else window.scrollTo(0, 0);
+}
+function congelarFondo() {
+  const abierta = !!document.querySelector("dialog[open]");
+  if (abierta && scrollCongelado === null) {
+    scrollCongelado = window.scrollY;
+    document.documentElement.classList.add("ventana-abierta");
+    Object.assign(document.body.style, { position: "fixed", top: `-${scrollCongelado}px`, left: "0", right: "0" });
+  } else if (!abierta && scrollCongelado !== null) {
+    const y = scrollCongelado;
+    scrollCongelado = null;
+    document.documentElement.classList.remove("ventana-abierta");
+    Object.assign(document.body.style, { position: "", top: "", left: "", right: "" });
+    window.scrollTo(0, y);
+  }
+}
+new MutationObserver(congelarFondo).observe(document.body, { attributes: true, attributeFilter: ["open"], subtree: true });
 
 // ---------- Arranque ----------
 

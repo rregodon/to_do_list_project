@@ -1058,3 +1058,7 @@ html[data-tema="oscuro"] .acciones-caja, html[data-tema="oscuro"] .acciones-canc
   .transcripcion { font-size: calc(13.5px * var(--z)); }
   .aviso { font-size: calc(15px * var(--z)); }
 }
+
+/* Con una ventana abierta, la pantalla de detrás no se mueve */
+.hoja, .dialogo-pantalla { overscroll-behavior: contain; }
+html.ventana-abierta, html.ventana-abierta body { overflow: hidden; }
