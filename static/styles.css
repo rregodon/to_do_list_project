@@ -1017,9 +1017,44 @@ html[data-tema="oscuro"] .acciones-caja, html[data-tema="oscuro"] .acciones-canc
 .tarjeta-lista .nombre.largo { font-size: 15px; }
 .tarjeta-lista > span:last-child { min-height: 0; }
 
-/* 9. iPad en horizontal: aprovechar el ancho */
-@media (min-width: 1000px) {
-  .pantalla { max-width: 980px; }
-  .rejilla { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px; }
-  .hoja { max-width: 680px; }
+/* 9. iPad: todo más grande y aprovechando el ancho. --z es cuánto se agranda (en el móvil, 1) */
+:root { --z: 1; }
+@media (min-width: 900px) { :root { --z: 1.4; } }
+@media (min-width: 900px) {
+  html, body { font-size: calc(17px * var(--z)); }
+  .pantalla { max-width: calc(760px * var(--z)); padding-left: 28px; padding-right: 28px; }
+  .cabecera { min-height: calc(52px * var(--z)); }
+  .cabecera h1, .titulo-lista { font-size: calc(32px * var(--z)); }
+  .boton-redondo { width: calc(40px * var(--z)); height: calc(40px * var(--z)); }
+  .boton-redondo svg { width: calc(22px * var(--z)); height: calc(22px * var(--z)); }
+  .rejilla { grid-template-columns: repeat(auto-fill, minmax(calc(150px * var(--z)), 1fr)); gap: calc(14px * var(--z)); margin-top: calc(16px * var(--z)); }
+  .tarjeta-lista { padding: calc(16px * var(--z)); border-radius: calc(22px * var(--z)); }
+  .tarjeta-lista .contador { font-size: calc(34px * var(--z)); }
+  .tarjeta-lista .nombre { font-size: calc(18px * var(--z)); }
+  .tarjeta-lista .nombre.largo { font-size: calc(15px * var(--z)); }
+  .tarjeta-lista .sub, .etiqueta-grupo, .estado-sync { font-size: calc(13px * var(--z)); }
+  .tarjeta-nueva .mas { font-size: calc(24px * var(--z)); }
+  .tarea { padding: calc(14px * var(--z)) calc(14px * var(--z)) calc(14px * var(--z)) calc(16px * var(--z)); min-height: calc(56px * var(--z)); gap: calc(14px * var(--z)); }
+  .check, .check-paso { width: calc(24px * var(--z)); height: calc(24px * var(--z)); border-radius: calc(7px * var(--z)); }
+  .check svg { width: calc(16px * var(--z)); height: calc(16px * var(--z)); }
+  .estrella { font-size: calc(22px * var(--z)); }
+  .cabecera-completadas { font-size: calc(15px * var(--z)); }
+  .boton-flotante { width: calc(60px * var(--z)); height: calc(60px * var(--z)); right: max(28px, calc(50vw - 380px * var(--z) + 28px)); }
+  .boton-flotante svg { width: calc(26px * var(--z)); height: calc(26px * var(--z)); }
+  .hoja { max-width: calc(560px * var(--z)); }
+  .ver-titulo { font-size: calc(24px * var(--z)); }
+  .fila { min-height: calc(48px * var(--z)); padding: calc(10px * var(--z)) calc(15px * var(--z)); }
+  .pasos-tarea .paso, .paso-nuevo { min-height: calc(52px * var(--z)); font-size: calc(17px * var(--z)); }
+  .paso-nuevo input { font-size: calc(17px * var(--z)); }
+  .archivo { min-height: calc(54px * var(--z)); padding: calc(9px * var(--z)) calc(15px * var(--z)); }
+  .archivo-icono, .archivo-mini { width: calc(36px * var(--z)); height: calc(36px * var(--z)); }
+  .archivo-texto small, .archivo-detalle { font-size: calc(12px * var(--z)); }
+  .boton-ia { min-height: calc(46px * var(--z)); font-size: calc(16px * var(--z)); }
+  .boton-ia svg { width: calc(18px * var(--z)); height: calc(18px * var(--z)); }
+  .anadir-archivo { font-size: calc(15px * var(--z)); }
+  .anadir-archivo .mas { font-size: calc(18px * var(--z)); }
+  .info, .nota-ajustes { font-size: calc(13px * var(--z)); }
+  .boton-accion { font-size: calc(17px * var(--z)); padding-top: calc(14px * var(--z)); padding-bottom: calc(14px * var(--z)); }
+  .transcripcion { font-size: calc(13.5px * var(--z)); }
+  .aviso { font-size: calc(15px * var(--z)); }
 }
