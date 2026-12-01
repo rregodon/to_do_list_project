@@ -1692,10 +1692,25 @@ async function transcribirNota(info, { aviso = false } = {}) {
   pintarArchivos();
 }
 
+// Archivos de tareas borradas hace más de 7 días: se borran para liberar espacio.
+// (Solo si la tarea consta como borrada; si no se encuentra la tarea, no se toca nada)
+const DIAS_PAPELERA = 7;
+async function limpiarArchivosBorrados() {
+  const limite = Date.now() - DIAS_PAPELERA * 864e5;
+  for (const [tareaId, lista] of [...archivosDeTarea]) {
+    const t = db.tareas[tareaId];
+    if (!t?.borrado || t.actualizado > limite) continue;
+    try {
+      await enBd(["info", "datos"], "readwrite", (si, sd) => { for (const a of lista) { si.delete(a.id); sd.delete(a.id); } });
+      archivosDeTarea.delete(tareaId);
+    } catch {}
+  }
+}
+
 // Notas que se quedaron sin texto (sin conexión, servidor dormido...): se reintentan
 async function transcribirPendientes() {
   const notas = [...archivosDeTarea.values()].flat()
-    .filter((a) => a.tipo === "voz" && !a.transcripcion && !a.transcripcion_error);
+    .filter((a) => a.tipo === "voz" && !a.transcripcion && !a.transcripcion_error && !db.tareas[a.tarea_id]?.borrado);
   for (const a of notas) await transcribirNota(a);
 }
 
@@ -1801,7 +1816,7 @@ function pintarArchivos(nuevo = null) {
   if (!tareaViendo) return;
   const lista = archivosDeTarea.get(tareaViendo) ?? [];
   const info = $("ver-archivos-info");
-  info.replaceChildren(lista.length ? "Archivos · " : "Archivos", lista.length ? h("span", { class: "contador-salto" }, String(lista.length)) : null);
+  info.replaceChildren(...(lista.length ? ["Archivos · ", h("span", { class: "contador-salto" }, String(lista.length))] : ["Archivos"]));
   if (nuevo) info.querySelector(".contador-salto")?.animate(
     [{ transform: "none" }, { transform: "translateY(-3px) scale(1.2)" }, { transform: "none" }], { duration: 400, easing: "cubic-bezier(.34,1.4,.64,1)" });
   $("ver-archivos").replaceChildren(...lista.map((a) => {
@@ -2490,7 +2505,7 @@ function recordarCopia() {
 aplicarAjustes();
 cargarAjustesCompartidos();
 pintar(); // siempre empieza en el inicio
-cargarArchivos().then(() => { pintar(); recuperarGrabaciones(); setTimeout(transcribirPendientes, 3000); setTimeout(recordarCopia, 2500); }); // los archivos están en el dispositivo; al cargarlos aparecen sus 📎
+cargarArchivos().then(limpiarArchivosBorrados).then(() => { pintar(); recuperarGrabaciones(); setTimeout(transcribirPendientes, 3000); setTimeout(recordarCopia, 2500); }); // los archivos están en el dispositivo; al cargarlos aparecen sus 📎
 mostrarEstadoSync();
 sincronizar();
 
