@@ -156,7 +156,7 @@ function mostrarEstadoSync(texto) {
     texto += " · tus cambios están guardados en este dispositivo";
   }
   $("estado-sync").textContent = texto;
-  $("info-ajustes").textContent = texto;
+  $("info-ajustes").textContent = (texto ? texto + " · " : "") + `Versión ${VERSION_APP}`;
 }
 
 // ---------- Ajustes ----------
@@ -363,6 +363,8 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 //
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
+
+const VERSION_APP = 25; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -737,7 +739,8 @@ function activarDeslizar(fila, id) {
 
 let temporizadorAviso = null;
 
-function avisar(texto, deshacer) {
+function avisar(texto, deshacer, etiqueta = "Deshacer") {
+  $("aviso-boton").textContent = etiqueta;
   $("aviso-texto").textContent = texto;
   $("aviso-boton").hidden = !deshacer;
   $("aviso-boton").onclick = () => { deshacer(); ocultarAviso(); };
@@ -2117,5 +2120,22 @@ window.addEventListener("online", () => sincronizar());
 setInterval(() => document.visibilityState === "visible" && sincronizar(), 60000);
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  // Al volver a la app se mira si hay versión nueva; cuando llega, la app se recarga sola
+  // (si estás a mitad de algo, espera a que termines y avisa)
+  const habiaVersion = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("/sw.js").then((registro) => {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") registro.update().catch(() => {});
+    });
+  }).catch(() => {});
+  let recargando = false;
+  const recargar = () => { if (recargando) return; recargando = true; persistirYa(); location.reload(); };
+  const ocupado = () => arrastre || grabacion || document.querySelector("dialog[open]") ||
+    ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!habiaVersion) return; // primera instalación: ya está todo al día
+    if (!ocupado()) return recargar();
+    avisar("Hay una versión nueva de la app", recargar, "Actualizar");
+    const espera = setInterval(() => { if (!ocupado()) { clearInterval(espera); recargar(); } }, 1500);
+  });
 }
