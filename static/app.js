@@ -364,7 +364,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 28; // igual que el número de la caché en sw.js
+const VERSION_APP = 29; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -1532,10 +1532,14 @@ let bdArchivos = null;
 
 function abrirBdArchivos() {
   bdArchivos ??= new Promise((ok, mal) => {
-    const r = indexedDB.open("tareas-archivos", 1);
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore("info", { keyPath: "id" });
-      r.result.createObjectStore("datos");
+    const r = indexedDB.open("tareas-archivos", 2);
+    r.onupgradeneeded = (e) => {
+      if (e.oldVersion < 1) {
+        r.result.createObjectStore("info", { keyPath: "id" });
+        r.result.createObjectStore("datos");
+      }
+      // Trozos de la grabación en curso: si se corta, no se pierde lo grabado
+      if (e.oldVersion < 2) r.result.createObjectStore("grabando");
     };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => mal(r.error);
@@ -1947,6 +1951,59 @@ $("input-archivo").addEventListener("change", (e) => { subirArchivos([...e.targe
 // ---------- Grabar notas de voz ----------
 
 let grabacion = null;
+let bloqueoPantalla = null; // para que el iPad no se apague mientras graba
+
+async function mantenerPantalla() {
+  try { bloqueoPantalla = await navigator.wakeLock?.request("screen"); } catch {}
+}
+function soltarPantalla() {
+  bloqueoPantalla?.release?.().catch(() => {});
+  bloqueoPantalla = null;
+}
+
+// Cada 10 s se guarda en el dispositivo lo grabado hasta ahora
+async function guardarTrozos(g) {
+  const nuevos = g.trozos.slice(g.guardados);
+  if (!nuevos.length) return;
+  g.guardados = g.trozos.length;
+  const n = g.lote++;
+  const datos = await new Blob(nuevos).arrayBuffer();
+  const registro = { gid: g.id, n, tarea: g.tarea, inicio: g.inicio, hasta: Date.now(), mime: g.mime, datos };
+  await enBd("grabando", "readwrite", (st) => { st.put(registro, `${g.id}:${String(n).padStart(6, "0")}`); }).catch(() => {});
+}
+
+async function borrarTrozos(gid) {
+  await enBd("grabando", "readwrite", (st) => { st.delete(IDBKeyRange.bound(`${gid}:`, `${gid}:~`)); }).catch(() => {});
+}
+
+const nombreNota = (inicio, extra = "") =>
+  `Nota de voz ${new Date(inicio).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}${extra}`;
+
+// Al abrir la app: si una grabación se cortó (iOS cerró la app...), se recupera como nota
+async function recuperarGrabaciones() {
+  let registros;
+  try { registros = await enBd("grabando", "readonly", (st) => st.getAll()); } catch { return; }
+  const grupos = new Map();
+  for (const r of registros ?? []) {
+    if (grabacion?.id === r.gid) continue;
+    if (!grupos.has(r.gid)) grupos.set(r.gid, []);
+    grupos.get(r.gid).push(r);
+  }
+  for (const [gid, trozos] of grupos) {
+    trozos.sort((a, b) => a.n - b.n);
+    const p = trozos[0], ultimo = trozos[trozos.length - 1];
+    const tarea = db.tareas[p.tarea] && !db.tareas[p.tarea].borrado ? p.tarea : null;
+    if (tarea) {
+      const blob = new Blob(trozos.map((t) => t.datos), { type: p.mime });
+      try {
+        await guardarArchivo(tarea, { tipo: "voz", blob, mime: p.mime, duracion: (ultimo.hasta - p.inicio) / 1000, nombre: nombreNota(p.inicio, " (recuperada)") });
+        avisar("Se ha recuperado una grabación que se cortó");
+      } catch { continue; }
+    }
+    await borrarTrozos(gid);
+  }
+  pintar();
+}
 
 async function empezarGrabacion() {
   if (grabacion) return;
@@ -1961,29 +2018,35 @@ async function empezarGrabacion() {
   }
   const tipo = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
   const rec = new MediaRecorder(stream, tipo ? { mimeType: tipo } : undefined);
-  const g = { rec, stream, trozos: [], inicio: Date.now(), tarea: tareaViendo, guardar: true };
+  const g = {
+    id: nuevoId(), rec, stream, trozos: [], guardados: 0, lote: 0, inicio: Date.now(), tarea: tareaViendo, guardar: true,
+    mime: (rec.mimeType || tipo || "audio/mp4").split(";")[0],
+  };
   rec.ondataavailable = (e) => e.data.size && g.trozos.push(e.data);
+  // Si iOS corta el micrófono (llamada, otra app...), se para y se guarda lo grabado
+  stream.getAudioTracks().forEach((t) => t.addEventListener("ended", () => grabacion === g && pararGrabacion(true, true)));
+  rec.onerror = () => grabacion === g && pararGrabacion(true, true);
   rec.onstop = async () => {
     stream.getTracks().forEach((t) => t.stop());
     clearInterval(g.reloj);
+    clearInterval(g.guardado);
+    if (grabacion === g) pararGrabacion(true, true); // se paró sola
     const segundos = (Date.now() - g.inicio) / 1000;
-    if (!g.guardar || segundos < 1 || !g.trozos.length) return;
-    const mime = (rec.mimeType || tipo || "audio/mp4").split(";")[0];
-    const blob = new Blob(g.trozos, { type: mime });
+    if (!g.guardar || segundos < 1 || !g.trozos.length) return borrarTrozos(g.id);
+    const blob = new Blob(g.trozos, { type: g.mime });
     try {
-      const d = new Date(g.inicio);
-      const info = await guardarArchivo(g.tarea, {
-        tipo: "voz", blob, mime, duracion: segundos,
-        nombre: `Nota de voz ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`,
-      });
+      const info = await guardarArchivo(g.tarea, { tipo: "voz", blob, mime: g.mime, duracion: segundos, nombre: nombreNota(g.inicio) });
+      await borrarTrozos(g.id);
       if (tareaViendo === g.tarea) pintarArchivos(info.id);
       vibrar(); pintar();
     } catch {
-      avisar("No se pudo guardar la nota de voz");
+      avisar("No se pudo guardar la nota de voz. Se intentará recuperar al volver a abrir la app");
     }
   };
   rec.start(1000);
   grabacion = g;
+  g.guardado = setInterval(() => guardarTrozos(g), 10000);
+  mantenerPantalla();
   $("grabando-tiempo").textContent = "0:00";
   g.reloj = setInterval(() => ($("grabando-tiempo").textContent = duracionLegible((Date.now() - g.inicio) / 1000)), 500);
   $("grabando").hidden = false;
@@ -1991,14 +2054,24 @@ async function empezarGrabacion() {
   vibrar();
 }
 
-function pararGrabacion(guardar = true) {
+function pararGrabacion(guardar = true, solo = false) {
   if (!grabacion) return;
-  grabacion.guardar = guardar;
-  if (grabacion.rec.state !== "inactive") grabacion.rec.stop();
+  const g = grabacion;
   grabacion = null;
+  g.guardar = guardar;
+  if (g.rec.state !== "inactive") g.rec.stop();
+  soltarPantalla();
+  if (solo) avisar("La grabación se ha parado. Se ha guardado lo grabado");
   $("grabando").classList.remove("on");
   setTimeout(() => ($("grabando").hidden = true), 300);
 }
+
+// Al salir de la app mientras se graba: guardar ya lo que haya. Al volver: pantalla encendida otra vez
+document.addEventListener("visibilitychange", () => {
+  if (!grabacion) return;
+  if (document.hidden) guardarTrozos(grabacion);
+  else mantenerPantalla();
+});
 
 $("btn-parar-grabacion").addEventListener("click", () => pararGrabacion(true));
 $("btn-cancelar-grabacion").addEventListener("click", () => pararGrabacion(false));
@@ -2196,7 +2269,7 @@ $("btn-enviar-ia").addEventListener("click", async () => {
 aplicarAjustes();
 cargarAjustesCompartidos();
 pintar(); // siempre empieza en el inicio
-cargarArchivos().then(() => { pintar(); setTimeout(transcribirPendientes, 3000); }); // los archivos están en el dispositivo; al cargarlos aparecen sus 📎
+cargarArchivos().then(() => { pintar(); recuperarGrabaciones(); setTimeout(transcribirPendientes, 3000); }); // los archivos están en el dispositivo; al cargarlos aparecen sus 📎
 mostrarEstadoSync();
 sincronizar();
 
