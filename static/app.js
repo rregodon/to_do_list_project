@@ -1806,7 +1806,7 @@ function cargarImagen(blob) {
 }
 
 // Las fotos del móvil se reducen (lado mayor 2000 px) para que ocupen poco y el PDF no pese
-async function comprimirFoto(file) {
+async function comprimirFoto(file, siempreJpeg = false) {
   try {
     const img = await cargarImagen(file);
     URL.revokeObjectURL(img.src);
@@ -1816,17 +1816,21 @@ async function comprimirFoto(file) {
     lienzo.height = Math.round(img.naturalHeight * k);
     lienzo.getContext("2d").drawImage(img, 0, 0, lienzo.width, lienzo.height);
     const blob = await new Promise((ok) => lienzo.toBlob(ok, "image/jpeg", 0.82));
+    if (siempreJpeg) return blob;
     return blob && blob.size < file.size ? blob : file;
   } catch {
+    if (siempreJpeg) throw new Error("foto");
     return file;
   }
 }
+
+const esCodigo = (nombre) => /\.(py|ipynb|js|ts|java|c|h|cpp|hpp|cs|go|rs|rb|php|sql|sh|r|m|jl|kt|swift|sage|tex|html|css|json)$/i.test(nombre);
 
 function tipoDe(file) {
   if (file.type.startsWith("image/")) return "foto";
   if (file.type.startsWith("audio/") || /\.(m4a|mp3|opus|ogg|wav|aac)$/i.test(file.name)) return "voz";
   if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) return "pdf";
-  if (file.type.startsWith("text/") || /\.(txt|md)$/i.test(file.name)) return "texto";
+  if (file.type.startsWith("text/") || /\.(txt|md|csv|json)$/i.test(file.name) || esCodigo(file.name)) return "texto";
   return "otro";
 }
 
@@ -1843,7 +1847,7 @@ async function subirArchivos(files, deCamara = false) {
     try {
       const tipo = tipoDe(file);
       if (file.size > 80e6) { avisar(`“${file.name}” es demasiado grande (máx. 80 MB)`); continue; }
-      const blob = tipo === "foto" ? await comprimirFoto(file) : file;
+      const blob = tipo === "foto" ? await comprimirFoto(file, !/^image\/(jpeg|png)$/.test(file.type)).catch(() => file) : file;
       const nombre = tipo === "foto" && (deCamara || /^image\.\w+$/i.test(file.name)) ? nombreFoto()
         : file.name.replace(/\.(jpe?g|png|heic|webp)$/i, "");
       ultimo = await guardarArchivo(tarea, { tipo, nombre, blob, mime: blob.type || file.type });
@@ -1953,12 +1957,18 @@ async function crearPdfTarea(tareaId) {
   const gris = rgb(0.45, 0.48, 0.53);
 
   // Las fuentes del PDF no tienen emojis ni símbolos raros: se quitan
-  const texto = (s) => [...String(s ?? "")].filter((c) => { try { normal.encodeText(c); return true; } catch { return false; } }).join("");
+  const mono = await doc.embedFont(StandardFonts.Courier);
+  const cabe = new Map();
+  const texto = (s, fuente = normal) => [...String(s ?? "")].filter((c) => {
+    const k = c + (fuente === mono ? "m" : "");
+    if (!cabe.has(k)) { try { fuente.encodeText(c); cabe.set(k, true); } catch { cabe.set(k, false); } }
+    return cabe.get(k);
+  }).join("");
 
   let pagina = doc.addPage([AN, AL]), y = AL - M;
   const nuevaPagina = () => { pagina = doc.addPage([AN, AL]); y = AL - M; };
   const escribir = (s, { tam = 11, fuente = normal, color = rgb(0.1, 0.1, 0.12), sangria = 0, espacio = 4 } = {}) => {
-    for (const parrafo of texto(s).split("\n")) {
+    for (const parrafo of String(s ?? "").split("\n").map((l) => texto(l, fuente))) {
       let linea = "";
       const salida = [];
       for (const palabra of parrafo.split(" ")) {
@@ -1977,6 +1987,21 @@ async function crearPdfTarea(tareaId) {
     y -= espacio;
   };
 
+  const escribirCodigo = (s, tam = 8.5) => {
+    const caben = Math.floor((AN - 2 * M) / mono.widthOfTextAtSize("M", tam));
+    for (const original of String(s ?? "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n")) {
+      const l = texto(original, mono);
+      const trozos = l.length ? l.match(new RegExp(`.{1,${caben}}`, "g")) : [""];
+      for (const trozo of trozos) {
+        if (y < M + tam) nuevaPagina();
+        y -= tam;
+        pagina.drawText(trozo, { x: M, y, size: tam, font: mono, color: rgb(0.12, 0.14, 0.18) });
+        y -= tam * 0.35;
+      }
+    }
+    y -= 6;
+  };
+
   // Portada: la tarea, sus notas, sus pasos y la lista de archivos
   escribir(t.titulo, { tam: 20, fuente: negrita, espacio: 2 });
   escribir(`${lista?.nombre ?? "Sin lista"} · ${new Date().toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })}`, { tam: 10, color: gris, espacio: 14 });
@@ -1991,7 +2016,7 @@ async function crearPdfTarea(tareaId) {
   if (archivos.length) {
     escribir("Material", { tam: 13, fuente: negrita });
     for (const a of archivos) {
-      const que = { foto: "Foto", pdf: "PDF", voz: "Nota de voz", texto: "Texto", otro: "Archivo" }[a.tipo];
+      const que = a.tipo === "texto" && esCodigo(a.nombre) ? "Código" : { foto: "Foto", pdf: "PDF", voz: "Nota de voz", texto: "Texto", otro: "Archivo" }[a.tipo];
       escribir(`- ${que}: ${a.nombre}${a.duracion ? ` (${duracionLegible(a.duracion)})` : ""}`, { sangria: 8, espacio: 1 });
       if (a.tipo === "voz") escribir("Transcripción: pendiente (la app aún no transcribe las notas de voz).", { sangria: 18, tam: 9.5, color: gris, espacio: 1 });
     }
@@ -2005,7 +2030,7 @@ async function crearPdfTarea(tareaId) {
         let imagen;
         if (a.mime === "image/png") imagen = await doc.embedPng(datos);
         else if (a.mime === "image/jpeg") imagen = await doc.embedJpg(datos);
-        else imagen = await doc.embedJpg(await (await comprimirFoto(new Blob([datos], { type: a.mime }))).arrayBuffer());
+        else imagen = await doc.embedJpg(await (await comprimirFoto(new Blob([datos], { type: a.mime }), true)).arrayBuffer());
         nuevaPagina();
         escribir(`${a.nombre} · ${fechaCorta(a.creado)}`, { tam: 10, color: gris, espacio: 6 });
         const k = Math.min((AN - 2 * M) / imagen.width, (y - M) / imagen.height, 1.5);
@@ -2015,7 +2040,9 @@ async function crearPdfTarea(tareaId) {
         // El texto se copia tal cual en páginas nuevas
         nuevaPagina();
         escribir(a.nombre, { tam: 13, fuente: negrita, espacio: 8 });
-        escribir(new TextDecoder().decode(datos).replace(/\r\n?/g, "\n").replace(/\t/g, "    "), { tam: 10.5 });
+        const contenido = new TextDecoder().decode(datos);
+        if (esCodigo(a.nombre)) escribirCodigo(contenido);
+        else escribir(contenido.replace(/\r\n?/g, "\n").replace(/\t/g, "    "), { tam: 10.5 });
       } else if (a.tipo === "pdf") {
         const origen = await PDFDocument.load(datos, { ignoreEncryption: true });
         (await doc.copyPages(origen, origen.getPageIndices())).forEach((p) => doc.addPage(p));
