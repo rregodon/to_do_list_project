@@ -739,7 +739,7 @@ function activarDeslizar(fila, id) {
 
 let temporizadorAviso = null;
 
-function avisar(texto, deshacer, etiqueta = "Deshacer") {
+function avisar(texto, deshacer, etiqueta = "Deshacer", duracion = 4000) {
   $("aviso-boton").textContent = etiqueta;
   $("aviso-texto").textContent = texto;
   $("aviso-boton").hidden = !deshacer;
@@ -750,7 +750,7 @@ function avisar(texto, deshacer, etiqueta = "Deshacer") {
   if ((hoja ?? document.body) !== $("aviso").parentElement) (hoja ?? document.body).append($("aviso"));
   $("aviso").hidden = false;
   clearTimeout(temporizadorAviso);
-  temporizadorAviso = setTimeout(ocultarAviso, 4000);
+  temporizadorAviso = setTimeout(ocultarAviso, duracion);
 }
 
 function ocultarAviso() {
@@ -1294,6 +1294,7 @@ function segmentos(contenedor, opciones, actual, alElegir, esAjuste = true) {
 }
 
 function pintarAjustes() {
+  $("nota-copia").textContent = textoUltimaCopia();
   $("temas").replaceChildren(
     ...GRUPOS_TEMAS.map(([titulo, temas]) => h("div", {},
       h("p", { class: "etiqueta-grupo" }, titulo),
@@ -2287,12 +2288,209 @@ $("btn-enviar-ia").addEventListener("click", async () => {
   }
 });
 
+// ---------- Copia de seguridad ----------
+//
+// Un solo archivo .zip con todo: tareas y listas (copia.json) y los archivos de
+// cada tarea, ordenados en carpetas por lista y tarea. Se guarda en Archivos/iCloud
+// y se puede abrir con la app Archivos. "Restaurar" lo vuelve a meter sin duplicar.
+
+const TABLA_CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = TABLA_CRC[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+// Zip sin comprimir (fotos, audios y PDFs ya van comprimidos)
+function crearZip(entradas) {
+  const partes = [], central = [];
+  let desplazamiento = 0;
+  const cod = new TextEncoder();
+  const fecha = new Date();
+  const hora = (fecha.getHours() << 11) | (fecha.getMinutes() << 5) | (fecha.getSeconds() >> 1);
+  const dia = ((fecha.getFullYear() - 1980) << 9) | ((fecha.getMonth() + 1) << 5) | fecha.getDate();
+  for (const { nombre, datos } of entradas) {
+    const n = cod.encode(nombre), d = new Uint8Array(datos), crc = crc32(d);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
+    local.setUint16(10, hora, true); local.setUint16(12, dia, true);
+    local.setUint32(14, crc, true); local.setUint32(18, d.length, true); local.setUint32(22, d.length, true);
+    local.setUint16(26, n.length, true);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+    c.setUint16(12, hora, true); c.setUint16(14, dia, true);
+    c.setUint32(16, crc, true); c.setUint32(20, d.length, true); c.setUint32(24, d.length, true);
+    c.setUint16(28, n.length, true); c.setUint32(42, desplazamiento, true);
+    partes.push(local.buffer, n, d);
+    central.push(c.buffer, n);
+    desplazamiento += 30 + n.length + d.length;
+  }
+  const tamCentral = central.reduce((s, x) => s + x.byteLength, 0);
+  const fin = new DataView(new ArrayBuffer(22));
+  fin.setUint32(0, 0x06054b50, true); fin.setUint16(8, entradas.length, true); fin.setUint16(10, entradas.length, true);
+  fin.setUint32(12, tamCentral, true); fin.setUint32(16, desplazamiento, true);
+  return new Blob([...partes, ...central, fin.buffer], { type: "application/zip" });
+}
+
+// Lee un zip hecho por la app sin cargarlo entero en memoria
+async function leerZip(file) {
+  const cola = new DataView(await file.slice(Math.max(0, file.size - 22)).arrayBuffer());
+  if (cola.getUint32(0, true) !== 0x06054b50) throw new Error("no es una copia de la app");
+  const total = cola.getUint16(10, true), tamCentral = cola.getUint32(12, true), inicio = cola.getUint32(16, true);
+  const c = new DataView(await file.slice(inicio, inicio + tamCentral).arrayBuffer());
+  const dec = new TextDecoder(), entradas = new Map();
+  for (let i = 0, p = 0; i < total; i++) {
+    const tam = c.getUint32(p + 20, true), largoNombre = c.getUint16(p + 28, true);
+    const extra = c.getUint16(p + 30, true), comentario = c.getUint16(p + 32, true), local = c.getUint32(p + 42, true);
+    const nombre = dec.decode(new Uint8Array(c.buffer, p + 46, largoNombre));
+    entradas.set(nombre, { local, tam });
+    p += 46 + largoNombre + extra + comentario;
+  }
+  return {
+    nombres: [...entradas.keys()],
+    async leer(nombre) {
+      const e = entradas.get(nombre);
+      if (!e) return null;
+      const cab = new DataView(await file.slice(e.local, e.local + 30).arrayBuffer());
+      const desde = e.local + 30 + cab.getUint16(26, true) + cab.getUint16(28, true);
+      return file.slice(desde, desde + e.tam).arrayBuffer();
+    },
+  };
+}
+
+const EXT_MIME = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf", "audio/mp4": "m4a", "audio/x-m4a": "m4a",
+  "audio/webm": "webm", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/wav": "wav", "text/plain": "txt" };
+
+function rutaEnCopia(a, usadas) {
+  const t = db.tareas[a.tarea_id], l = t && db.proyectos[t.proyecto_id];
+  const carpeta = `${limpiarNombre(l?.nombre ?? "Sin lista") || "Lista"}/${limpiarNombre(t?.titulo ?? "Tarea") || "Tarea"}`;
+  const ext = a.nombre.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? EXT_MIME[a.mime];
+  const base = limpiarNombre(ext ? a.nombre.replace(new RegExp(`\\.${ext}$`, "i"), "") : a.nombre) || "archivo";
+  const nombre = ext ? `${base}.${ext}` : base;
+  let ruta = `archivos/${carpeta}/${nombre}`;
+  for (let i = 2; usadas.has(ruta); i++) ruta = `archivos/${carpeta}/${nombre.replace(/(\.[^.]*)?$/, ` (${i})$1`)}`;
+  usadas.add(ruta);
+  return ruta;
+}
+
+function textoUltimaCopia() {
+  const n = [...archivosDeTarea.values()].flat().length;
+  if (!ajustes.ultimaCopia) return n ? `Aún no has hecho ninguna copia de tus ${n} archivos. Guárdala en iCloud Drive desde Archivos.` : "";
+  const dias = Math.floor((Date.now() - ajustes.ultimaCopia) / 864e5);
+  return `Última copia: ${dias === 0 ? "hoy" : dias === 1 ? "ayer" : `hace ${dias} días`}. Guárdala en iCloud Drive desde Archivos.`;
+}
+
+async function hacerCopia() {
+  const boton = $("btn-hacer-copia");
+  if (boton.disabled) return;
+  boton.disabled = true;
+  boton.textContent = "Preparando la copia…";
+  try {
+    const archivos = [...archivosDeTarea.values()].flat();
+    const usadas = new Set(), entradas = [], info = [];
+    for (const a of archivos) {
+      const datos = await leerDatosArchivo(a.id);
+      if (!datos) continue;
+      const ruta = rutaEnCopia(a, usadas);
+      const { trabajo, ...limpio } = a;
+      info.push({ ...limpio, ruta });
+      entradas.push({ nombre: ruta, datos });
+    }
+    const copia = {
+      app: "mis-tareas", formato: 1, creada: Date.now(),
+      datos: { proyectos: db.proyectos, etiquetas: db.etiquetas, tareas: db.tareas },
+      archivos: info,
+    };
+    entradas.unshift({ nombre: "copia.json", datos: new TextEncoder().encode(JSON.stringify(copia)) });
+    const hoy = new Date().toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric" }).replaceAll("/", "-");
+    const file = new File([crearZip(entradas)], `Copia Mis tareas ${hoy}.zip`, { type: "application/zip" });
+    // Como con el PDF: el iPhone solo deja compartir justo después de un toque
+    abrirAcciones(`${file.name} · ${tamanoLegible(file.size)}`, [
+      { icono: ICONOS.compartir, clase: "verde", texto: "Guardar la copia", accion: async () => {
+        await compartirArchivo(file);
+        ajustes.ultimaCopia = Date.now();
+        guardarAjustesLocales();
+        $("nota-copia").textContent = textoUltimaCopia();
+      } },
+    ]);
+  } catch {
+    avisar("No se pudo hacer la copia. ¿Queda espacio en el dispositivo?");
+  } finally {
+    boton.disabled = false;
+    boton.textContent = "Hacer copia de seguridad";
+  }
+}
+
+async function restaurarCopia(file) {
+  try {
+    const zip = await leerZip(file);
+    const copia = JSON.parse(new TextDecoder().decode(await zip.leer("copia.json")));
+    if (copia.app !== "mis-tareas") throw new Error("no es una copia de la app");
+    // Tareas y listas: se añade lo que falte y se actualiza lo que sea más nuevo
+    let registros = 0;
+    for (const tipo of ["proyectos", "etiquetas", "tareas"]) {
+      for (const r of Object.values(copia.datos?.[tipo] ?? {})) {
+        const local = db[tipo][r.id];
+        if (local && local.actualizado >= r.actualizado) continue;
+        db[tipo][r.id] = r;
+        if (!db.pendientes[tipo].includes(r.id)) db.pendientes[tipo].push(r.id);
+        if (tipo === "tareas") registros++;
+      }
+    }
+    persistirYa();
+    // Archivos: solo los que no estén ya
+    const yaEstan = new Set([...archivosDeTarea.values()].flat().map((a) => a.id));
+    let nuevos = 0;
+    for (const a of copia.archivos ?? []) {
+      if (yaEstan.has(a.id)) continue;
+      const datos = await zip.leer(a.ruta);
+      if (!datos) continue;
+      const { ruta, ...info } = a;
+      await enBd(["info", "datos"], "readwrite", (si, sd) => { si.put(info); sd.put(datos, info.id); });
+      indexarArchivo(info);
+      nuevos++;
+    }
+    // Esa copia ya existe guardada: cuenta como la última
+    if (copia.creada > (ajustes.ultimaCopia ?? 0)) { ajustes.ultimaCopia = copia.creada; guardarAjustesLocales(); }
+    $("nota-copia").textContent = textoUltimaCopia();
+    pintar();
+    programarSync(500);
+    avisar(nuevos || registros ? `Copia restaurada: ${nuevos} archivo(s) y ${registros} tarea(s) recuperados` : "Ya tenías todo lo de esa copia", null, undefined, 6000);
+  } catch (e) {
+    avisar(`No se pudo restaurar: ${e.message}`);
+  }
+}
+
+$("btn-hacer-copia").addEventListener("click", hacerCopia);
+$("input-copia").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) restaurarCopia(f); });
+
+// Si tienes archivos y hace más de 2 semanas de la última copia, se recuerda (como mucho una vez al día)
+function recordarCopia() {
+  const archivos = [...archivosDeTarea.values()].flat();
+  if (!archivos.length) return;
+  const hoy = new Date().toDateString();
+  const desde = ajustes.ultimaCopia ?? Math.min(...archivos.map((a) => a.creado));
+  if (Date.now() - desde < 14 * 864e5 || ajustes.recordadoCopia === hoy) return;
+  ajustes.recordadoCopia = hoy;
+  guardarAjustesLocales();
+  avisar("Hace más de 2 semanas que no haces copia de tus archivos", hacerCopia, "Hacer copia", 8000);
+}
+
 // ---------- Arranque ----------
 
 aplicarAjustes();
 cargarAjustesCompartidos();
 pintar(); // siempre empieza en el inicio
-cargarArchivos().then(() => { pintar(); recuperarGrabaciones(); setTimeout(transcribirPendientes, 3000); }); // los archivos están en el dispositivo; al cargarlos aparecen sus 📎
+cargarArchivos().then(() => { pintar(); recuperarGrabaciones(); setTimeout(transcribirPendientes, 3000); setTimeout(recordarCopia, 2500); }); // los archivos están en el dispositivo; al cargarlos aparecen sus 📎
 mostrarEstadoSync();
 sincronizar();
 
