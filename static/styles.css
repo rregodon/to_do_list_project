@@ -912,6 +912,20 @@ html[data-tema="oscuro"] :is(.accion-icono, .archivo-icono).verde { --c: var(--v
 .archivo-nombre { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .archivo-texto small, .archivo-detalle { font-size: 12px; color: var(--texto-suave); }
 .archivo-detalle { display: flex; align-items: center; gap: 8px; }
+.transcripcion {
+  margin-top: 5px; padding: 7px 10px; border-radius: 10px; font-size: 13.5px; line-height: 1.4;
+  color: var(--texto); background: color-mix(in srgb, var(--texto-suave) 10%, transparent);
+  white-space: pre-wrap; cursor: pointer; animation: transcripcion-entra .35s cubic-bezier(.32,.72,0,1);
+}
+.transcripcion > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.transcripcion.abierta > span { -webkit-line-clamp: unset; }
+.archivo.con-texto { align-items: flex-start; }
+.archivo.con-texto > .archivo-icono, .archivo.con-texto > .borrar-paso { margin-top: 4px; }
+.transcripcion.cargando { display: flex; align-items: center; gap: 8px; color: var(--texto-suave); font-size: 12.5px; }
+.transcripcion.reintentar { border: 0; font: inherit; font-size: 12.5px; color: rgb(255 149 0); text-align: left; }
+.punto-carga { width: 8px; height: 8px; border-radius: 50%; background: rgb(255 149 0); animation: latido 1s ease-in-out infinite; }
+@keyframes latido { 50% { opacity: .3; transform: scale(.7); } }
+@keyframes transcripcion-entra { from { opacity: 0; transform: translateY(-3px); } }
 .onda { display: flex; gap: 2px; align-items: center; height: 18px; }
 .onda i { width: 2.5px; border-radius: 2px; background: color-mix(in srgb, var(--naranja) 65%, transparent); }
 /* Archivo nuevo: se abre su hueco poco a poco y brilla un momento */

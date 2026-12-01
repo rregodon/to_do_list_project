@@ -364,7 +364,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 25; // igual que el número de la caché en sw.js
+const VERSION_APP = 26; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -1594,6 +1594,7 @@ async function guardarArchivo(tareaId, { tipo, nombre, blob, mime, duracion = nu
   await enBd(["info", "datos"], "readwrite", (si, sd) => { si.put(info); sd.put(datos, info.id); });
   indexarArchivo(info);
   navigator.storage?.persist?.().catch(() => {}); // que el iPhone no los borre para hacer sitio
+  if (tipo === "voz") setTimeout(() => transcribirNota(info), 0); // se transcribe sola
   return info;
 }
 
@@ -1613,6 +1614,53 @@ async function borrarArchivo(id) {
     pintarArchivos(id);
     pintar();
   });
+}
+
+// ---------- Transcribir notas de voz ----------
+// El audio va al servidor, que se lo pasa a Whisper (Groq) y devuelve el texto.
+// El texto se guarda con la nota, así sale en la app y en el PDF para la IA.
+
+const transcribiendo = new Set(); // ids que se están transcribiendo ahora
+let transcripcionActiva = null;   // ¿el servidor tiene la clave? (null = sin preguntar)
+
+async function actualizarInfoArchivo(info) {
+  await enBd("info", "readwrite", (si) => { si.put(info); });
+}
+
+async function transcribirNota(info, { aviso = false } = {}) {
+  if (info.tipo !== "voz" || transcribiendo.has(info.id) || info.transcripcion) return;
+  if (!navigator.onLine) return aviso && avisar("Sin conexión. Se transcribirá cuando vuelva");
+  if (transcripcionActiva === null) {
+    transcripcionActiva = await api("/api/transcribir/estado").then((r) => r.activo).catch(() => null);
+  }
+  if (!transcripcionActiva) return aviso && avisar("La transcripción aún no está activada en el servidor");
+  transcribiendo.add(info.id);
+  delete info.transcripcion_error;
+  pintarArchivos();
+  try {
+    const datos = await leerDatosArchivo(info.id);
+    const r = await fetch("/api/transcribir?idioma=es", {
+      method: "POST", headers: { "Content-Type": info.mime || "application/octet-stream" }, body: datos,
+    });
+    const res = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(res.detail || `Error ${r.status}`), { definitivo: [413, 422].includes(r.status) });
+    info.transcripcion = res.texto || "(no se oye nada que transcribir)";
+  } catch (e) {
+    // Si el audio no vale, se queda marcado; si fue la red o Groq, se reintenta más tarde
+    if (e.definitivo) info.transcripcion_error = e.message;
+    if (aviso || e.definitivo) avisar(`No se pudo transcribir: ${e.message}`);
+  } finally {
+    transcribiendo.delete(info.id);
+  }
+  await actualizarInfoArchivo(info).catch(() => {});
+  pintarArchivos();
+}
+
+// Notas que se quedaron sin texto (sin conexión, servidor dormido...): se reintentan
+async function transcribirPendientes() {
+  const notas = [...archivosDeTarea.values()].flat()
+    .filter((a) => a.tipo === "voz" && !a.transcripcion && !a.transcripcion_error);
+  for (const a of notas) await transcribirNota(a);
 }
 
 // ---------- Cómo se ven ----------
@@ -1683,12 +1731,35 @@ function filaArchivo(a) {
   const detalle = a.tipo === "voz"
     ? h("span", { class: "archivo-detalle" }, onda(a.id), a.duracion ? duracionLegible(a.duracion) : tamanoLegible(a.tamano))
     : h("small", {}, `${tamanoLegible(a.tamano)} · ${fechaCorta(a.creado)}`);
-  return h("div", { class: "archivo", "data-id": a.id, onclick: () => abrirArchivo(a) },
+  return h("div", { class: "archivo" + (a.tipo === "voz" && (a.transcripcion || transcribiendo.has(a.id)) ? " con-texto" : ""), "data-id": a.id, onclick: () => abrirArchivo(a) },
     icono,
-    h("div", { class: "archivo-texto" }, h("span", { class: "archivo-nombre" }, a.nombre), detalle),
+    h("div", { class: "archivo-texto" }, h("span", { class: "archivo-nombre" }, a.nombre), detalle, a.tipo === "voz" ? bloqueTranscripcion(a) : null),
     h("button", { type: "button", class: "borrar-paso", "aria-label": "Borrar archivo", onclick: (e) => { e.stopPropagation(); borrarArchivo(a.id); } }, "✕"),
   );
 }
+
+// Texto de la nota de voz: "Transcribiendo…", el texto (toca para verlo entero) o reintentar
+function bloqueTranscripcion(a) {
+  if (transcribiendo.has(a.id)) {
+    return h("span", { class: "transcripcion cargando" }, h("i", { class: "punto-carga" }), "Transcribiendo…");
+  }
+  if (a.transcripcion) {
+    return h("span", {
+      class: "transcripcion" + (transcripcionesAbiertas.has(a.id) ? " abierta" : ""),
+      onclick: (e) => {
+        e.stopPropagation();
+        transcripcionesAbiertas.has(a.id) ? transcripcionesAbiertas.delete(a.id) : transcripcionesAbiertas.add(a.id);
+        e.currentTarget.classList.toggle("abierta");
+      },
+    }, h("span", {}, a.transcripcion));
+  }
+  if (transcripcionActiva === false && !a.transcripcion_error) return null;
+  return h("button", {
+    type: "button", class: "transcripcion reintentar",
+    onclick: (e) => { e.stopPropagation(); delete a.transcripcion_error; transcribirNota(a, { aviso: true }); },
+  }, a.transcripcion_error ? "No se pudo transcribir · Reintentar" : "Sin transcribir · Transcribir ahora");
+}
+const transcripcionesAbiertas = new Set();
 
 // Pinta la sección de archivos de la tarea abierta. Si se indica un id, ese entra con animación.
 function pintarArchivos(nuevo = null) {
@@ -2038,7 +2109,17 @@ async function crearPdfTarea(tareaId) {
     for (const a of archivos) {
       const que = a.tipo === "texto" && esCodigo(a.nombre) ? "Código" : { foto: "Foto", pdf: "PDF", voz: "Nota de voz", texto: "Texto", otro: "Archivo" }[a.tipo];
       escribir(`- ${que}: ${a.nombre}${a.duracion ? ` (${duracionLegible(a.duracion)})` : ""}`, { sangria: 8, espacio: 1 });
-      if (a.tipo === "voz") escribir("Transcripción: pendiente (la app aún no transcribe las notas de voz).", { sangria: 18, tam: 9.5, color: gris, espacio: 1 });
+      if (a.tipo === "voz" && !a.transcripcion) escribir("Transcripción: no disponible (no se pudo transcribir).", { sangria: 18, tam: 9.5, color: gris, espacio: 1 });
+      if (a.tipo === "voz" && a.transcripcion) escribir("Transcripción: en el apartado “Transcripciones”.", { sangria: 18, tam: 9.5, color: gris, espacio: 1 });
+    }
+  }
+  const conTexto = archivos.filter((a) => a.tipo === "voz" && a.transcripcion);
+  if (conTexto.length) {
+    y -= 10;
+    escribir("Transcripciones", { tam: 13, fuente: negrita });
+    for (const a of conTexto) {
+      escribir(`${a.nombre}${a.duracion ? ` (${duracionLegible(a.duracion)})` : ""}`, { fuente: negrita, tam: 10.5, espacio: 2 });
+      escribir(a.transcripcion, { espacio: 10 });
     }
   }
 
@@ -2108,7 +2189,7 @@ $("btn-enviar-ia").addEventListener("click", async () => {
 aplicarAjustes();
 cargarAjustesCompartidos();
 pintar(); // siempre empieza en el inicio
-cargarArchivos().then(pintar); // los archivos están en el dispositivo; al cargarlos aparecen sus 📎
+cargarArchivos().then(() => { pintar(); setTimeout(transcribirPendientes, 3000); }); // los archivos están en el dispositivo; al cargarlos aparecen sus 📎
 mostrarEstadoSync();
 sincronizar();
 
@@ -2116,7 +2197,7 @@ sincronizar();
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") { pintar(); sincronizar(); }
 });
-window.addEventListener("online", () => sincronizar());
+window.addEventListener("online", () => { sincronizar(); transcribirPendientes(); });
 setInterval(() => document.visibilityState === "visible" && sincronizar(), 60000);
 
 if ("serviceWorker" in navigator) {

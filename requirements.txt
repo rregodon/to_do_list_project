@@ -4,6 +4,7 @@ sqlmodel==0.0.48
 itsdangerous==2.2.0     # firma la cookie de sesión
 psycopg[binary]==3.3.6  # para conectar con PostgreSQL (Neon)
 cryptography==50.0.1    # cifrar y firmar las notificaciones
+imageio-ffmpeg==0.8.2   # reducir el audio antes de transcribirlo
 tzdata                  # zonas horarias (hora de Madrid)
 # Solo para los tests
 httpx
