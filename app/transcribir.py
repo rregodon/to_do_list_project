@@ -11,13 +11,14 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from starlette.concurrency import run_in_threadpool
 
 from . import auth
 
@@ -96,7 +97,53 @@ def estado():
     return {"activo": bool(clave())}
 
 
-@router.post("")
+# ---------- Transcripción por detrás ----------
+# Reducir y transcribir una clase larga puede tardar minutos en el servidor gratis,
+# más de lo que el iPad espera una respuesta. Por eso: la app sube el audio, recibe
+# un número de "trabajo" al momento y va preguntando hasta que el texto está listo.
+
+TRABAJOS: dict[str, dict] = {}   # id -> {"estado", "texto", "error", "codigo", "hora"}
+UNO_A_LA_VEZ = threading.Semaphore(1)  # el servidor gratis tiene poca memoria
+CADUCA = 3600                     # los resultados se guardan 1 hora
+
+# Formatos que Groq acepta directamente (si además caben, no hace falta reducirlos)
+EXTENSIONES = {"audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/m4a": "m4a", "audio/aac": "m4a",
+               "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/webm": "webm", "audio/ogg": "ogg",
+               "audio/opus": "ogg", "audio/wav": "wav", "audio/x-wav": "wav", "audio/flac": "flac"}
+
+
+def limpiar_viejos():
+    limite = time.time() - CADUCA
+    for clave_t in [k for k, t in TRABAJOS.items() if t["hora"] < limite and t["estado"] != "procesando"]:
+        TRABAJOS.pop(clave_t, None)
+
+
+def procesar(trabajo_id: str, carpeta: Path, origen: Path, tipo: str, idioma: str, contexto: str):
+    trabajo = TRABAJOS[trabajo_id]
+    try:
+        with UNO_A_LA_VEZ:
+            ext = EXTENSIONES.get(tipo.split(";")[0].strip().lower())
+            if ext and origen.stat().st_size <= MAX_GROQ:
+                directo = origen.rename(carpeta / f"voz.{ext}")
+                trozos = [directo]
+            else:
+                trozos = reducir(origen, carpeta)
+            if any(t.stat().st_size > MAX_GROQ for t in trozos):
+                raise HTTPException(413, "El audio es demasiado grande")
+            textos = [pedir_texto(t, idioma, contexto) for t in trozos]
+        trabajo.update(estado="listo", texto=" ".join(t for t in textos if t))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        trabajo.update(estado="error", codigo=422, error="No se pudo leer el audio")
+    except HTTPException as error:
+        trabajo.update(estado="error", codigo=error.status_code, error=error.detail)
+    except Exception as error:  # que un fallo raro no deje el trabajo colgado
+        trabajo.update(estado="error", codigo=500, error=f"Fallo inesperado: {error}")
+    finally:
+        trabajo["hora"] = time.time()
+        shutil.rmtree(carpeta, ignore_errors=True)  # el audio no se queda en el servidor
+
+
+@router.post("", status_code=202)
 async def transcribir(request: Request, idioma: str = "es", contexto: str = ""):
     # De qué va la clase (asignatura y tarea): ayuda a Whisper con las palabras técnicas
     contexto = " ".join(contexto.split())[:400]
@@ -104,10 +151,11 @@ async def transcribir(request: Request, idioma: str = "es", contexto: str = ""):
         raise HTTPException(503, "Falta configurar GROQ_API_KEY")
     if not idioma.isalpha() or len(idioma) > 3:
         raise HTTPException(400, "Idioma no válido")
-    with tempfile.TemporaryDirectory() as tmp:
-        carpeta = Path(tmp)
-        origen = carpeta / "original"
-        tamano = 0
+    limpiar_viejos()
+    carpeta = Path(tempfile.mkdtemp(prefix="voz-"))
+    origen = carpeta / "original"
+    tamano = 0
+    try:
         with origen.open("wb") as f:
             async for bloque in request.stream():
                 tamano += len(bloque)
@@ -116,11 +164,20 @@ async def transcribir(request: Request, idioma: str = "es", contexto: str = ""):
                 f.write(bloque)
         if tamano == 0:
             raise HTTPException(400, "No llegó ningún audio")
-        try:
-            trozos = await run_in_threadpool(reducir, origen, carpeta)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            raise HTTPException(422, "No se pudo leer el audio")
-        if any(t.stat().st_size > MAX_GROQ for t in trozos):
-            raise HTTPException(413, "El audio es demasiado grande")
-        textos = [await run_in_threadpool(pedir_texto, t, idioma, contexto) for t in trozos]
-    return {"texto": " ".join(t for t in textos if t)}
+    except BaseException:
+        shutil.rmtree(carpeta, ignore_errors=True)
+        raise
+    trabajo_id = uuid.uuid4().hex
+    TRABAJOS[trabajo_id] = {"estado": "procesando", "texto": None, "error": None, "codigo": None, "hora": time.time()}
+    threading.Thread(target=procesar, daemon=True,
+                     args=(trabajo_id, carpeta, origen, request.headers.get("content-type", ""), idioma, contexto)).start()
+    return {"trabajo": trabajo_id}
+
+
+@router.get("/{trabajo_id}")
+def estado_trabajo(trabajo_id: str):
+    trabajo = TRABAJOS.get(trabajo_id)
+    if not trabajo:
+        # El servidor se reinició (o pasó más de 1 hora): la app vuelve a subir el audio
+        raise HTTPException(404, "Ese trabajo ya no existe")
+    return {k: trabajo[k] for k in ("estado", "texto", "error", "codigo")}

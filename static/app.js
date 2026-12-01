@@ -1648,15 +1648,38 @@ async function transcribirNota(info, { aviso = false } = {}) {
   delete info.transcripcion_error;
   pintarArchivos();
   try {
-    const datos = await leerDatosArchivo(info.id);
-    const t = db.tareas[info.tarea_id], lista = t && db.proyectos[t.proyecto_id];
-    const contexto = t ? `Clase de ${lista?.nombre ?? "la asignatura"}: ${t.titulo}.` : "";
-    const r = await fetch(`/api/transcribir?idioma=es&contexto=${encodeURIComponent(contexto)}`, {
-      method: "POST", headers: { "Content-Type": info.mime || "application/octet-stream" }, body: datos,
-    });
-    const res = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(res.detail || `Error ${r.status}`), { definitivo: [413, 422].includes(r.status) });
-    info.transcripcion = res.texto || "(no se oye nada que transcribir)";
+    // 1. Subir el audio (salvo que ya se subiera y el servidor siga con él)
+    if (!info.trabajo) {
+      const datos = await leerDatosArchivo(info.id);
+      const t = db.tareas[info.tarea_id], lista = t && db.proyectos[t.proyecto_id];
+      const contexto = t ? `Clase de ${lista?.nombre ?? "la asignatura"}: ${t.titulo}.` : "";
+      const r = await fetch(`/api/transcribir?idioma=es&contexto=${encodeURIComponent(contexto)}`, {
+        method: "POST", headers: { "Content-Type": info.mime || "application/octet-stream" }, body: datos,
+      });
+      const res = await r.json().catch(() => ({}));
+      if (!r.ok) throw Object.assign(new Error(res.detail || `Error ${r.status}`), { definitivo: [413, 422].includes(r.status) });
+      info.trabajo = res.trabajo;
+      await actualizarInfoArchivo(info).catch(() => {}); // si se cierra la app, al volver se recoge el texto
+    }
+    // 2. Preguntar hasta que el texto esté listo (una clase larga puede tardar minutos)
+    const fin = Date.now() + 30 * 60e3;
+    for (let espera = 2000; ; espera = Math.min(espera * 1.5, 10000)) {
+      await new Promise((ok) => setTimeout(ok, espera));
+      const r = await fetch(`/api/transcribir/${info.trabajo}`);
+      if (r.status === 404) { // el servidor se reinició: hay que volver a subirlo
+        delete info.trabajo;
+        throw new Error("El servidor se reinició. Se volverá a intentar");
+      }
+      const res = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(res.detail || `Error ${r.status}`);
+      if (res.estado === "listo") { info.transcripcion = res.texto || "(no se oye nada que transcribir)"; break; }
+      if (res.estado === "error") {
+        delete info.trabajo;
+        throw Object.assign(new Error(res.error || "Error"), { definitivo: [413, 422].includes(res.codigo) });
+      }
+      if (Date.now() > fin) throw new Error("Está tardando demasiado. Se volverá a intentar");
+    }
+    delete info.trabajo;
   } catch (e) {
     // Si el audio no vale, se queda marcado; si fue la red o Groq, se reintenta más tarde
     if (e.definitivo) info.transcripcion_error = e.message;
@@ -1931,7 +1954,7 @@ async function subirArchivos(files, deCamara = false) {
   for (const file of files) {
     try {
       const tipo = tipoDe(file);
-      if (file.size > 80e6) { avisar(`“${file.name}” es demasiado grande (máx. 80 MB)`); continue; }
+      if (file.size > 200e6) { avisar(`“${file.name}” es demasiado grande (máx. 200 MB)`); continue; }
       const blob = tipo === "foto" ? await comprimirFoto(file, !/^image\/(jpeg|png)$/.test(file.type)).catch(() => file) : file;
       const nombre = tipo === "foto" && (deCamara || /^image\.\w+$/i.test(file.name)) ? nombreFoto()
         : file.name.replace(/\.(jpe?g|png|heic|webp)$/i, "");

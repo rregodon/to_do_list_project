@@ -2,11 +2,23 @@
 import io
 import json
 import subprocess
+import time
 
 import pytest
 
 from app import transcribir
 from tests.test_sync import cliente  # noqa: F401
+
+
+def esperar(cliente, r):
+    """Sube el audio y espera a que el trabajo termine (como hace la app)."""
+    assert r.status_code == 202, r.text
+    for _ in range(200):
+        estado = cliente.get(f"/api/transcribir/{r.json()['trabajo']}").json()
+        if estado["estado"] != "procesando":
+            return estado
+        time.sleep(0.05)
+    raise AssertionError("no terminó")
 
 
 @pytest.fixture
@@ -47,9 +59,9 @@ def test_estado_sin_clave(cliente, monkeypatch):
 
 def test_transcribe_y_reduce_el_audio(cliente, groq, audio):
     r = cliente.post("/api/transcribir?idioma=es&contexto=Clase%20de%20Criptograf%C3%ADa%3A%20RSA", content=audio,
-                     headers={"Content-Type": "audio/mp4"})
-    assert r.status_code == 200, r.text
-    assert r.json() == {"texto": "Hola, esto es una prueba."}
+                     headers={"Content-Type": "audio/x-raro"})
+    estado = esperar(cliente, r)
+    assert estado["estado"] == "listo" and estado["texto"] == "Hola, esto es una prueba."
     assert cliente.get("/api/transcribir/estado").json() == {"activo": True}
     peticion = groq[0]
     assert peticion.full_url == transcribir.URL_GROQ
@@ -62,8 +74,29 @@ def test_transcribe_y_reduce_el_audio(cliente, groq, audio):
 
 def test_audio_vacio_o_roto(cliente, groq):
     assert cliente.post("/api/transcribir", content=b"").status_code == 400
-    assert cliente.post("/api/transcribir", content=b"esto no es audio").status_code == 422
+    estado = esperar(cliente, cliente.post("/api/transcribir", content=b"esto no es audio"))
+    assert estado["estado"] == "error" and estado["codigo"] == 422
     assert groq == []
+
+
+def test_si_ya_cabe_se_manda_tal_cual(cliente, groq, audio):
+    estado = esperar(cliente, cliente.post("/api/transcribir", content=audio, headers={"Content-Type": "audio/mp4"}))
+    assert estado["estado"] == "listo"
+    assert b'filename="voz.m4a"' in groq[0].data and b"OggS" not in groq[0].data
+
+
+def test_trabajo_desconocido(cliente):
+    assert cliente.get("/api/transcribir/noexiste").status_code == 404
+
+
+def test_groq_falla(cliente, monkeypatch, audio):
+    import urllib.error
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    def falso(peticion, timeout):
+        raise urllib.error.HTTPError(peticion.full_url, 429, "", {}, None)
+    monkeypatch.setattr(transcribir.urllib.request, "urlopen", falso)
+    estado = esperar(cliente, cliente.post("/api/transcribir", content=audio, headers={"Content-Type": "audio/mp4"}))
+    assert estado["estado"] == "error" and estado["codigo"] == 429
 
 
 def test_idioma_raro(cliente, groq):
@@ -71,5 +104,5 @@ def test_idioma_raro(cliente, groq):
 
 
 def test_sin_contexto_no_manda_prompt(cliente, groq, audio):
-    assert cliente.post("/api/transcribir", content=audio).status_code == 200
+    assert esperar(cliente, cliente.post("/api/transcribir", content=audio))["estado"] == "listo"
     assert b'name="prompt"' not in groq[0].data
