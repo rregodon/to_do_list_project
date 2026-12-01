@@ -6,7 +6,6 @@ Al iniciar sesión, el navegador guarda una cookie firmada durante un año.
 """
 import hmac
 import os
-import threading
 import time
 
 from fastapi import APIRouter, HTTPException, Request
@@ -34,31 +33,10 @@ class DatosLogin(BaseModel):
     contrasena: str
 
 
-# Tras 5 contraseñas fallidas, nadie puede probar más durante 15 minutos
-MAX_FALLOS = 5
-BLOQUEO = 15 * 60
-_fallos: list[float] = []  # momentos de los últimos fallos
-_cerrojo = threading.Lock()
-
-
-def bloqueado_hasta(ahora: float) -> float:
-    recientes = [t for t in _fallos if ahora - t < BLOQUEO]
-    _fallos[:] = recientes
-    return recientes[-MAX_FALLOS] + BLOQUEO if len(recientes) >= MAX_FALLOS else 0
-
-
 @router.post("/login", status_code=204)
 def login(datos: DatosLogin, request: Request):
-    with _cerrojo:
-        hasta = bloqueado_hasta(time.time())
-        if hasta:
-            minutos = max(1, round((hasta - time.time()) / 60))
-            raise HTTPException(status_code=429, detail=f"Demasiados intentos. Prueba dentro de {minutos} min")
-        # compare_digest compara sin dar pistas por el tiempo que tarda
-        correcta = bool(CONTRASENA) and hmac.compare_digest(datos.contrasena.encode(), CONTRASENA.encode())
-        if not correcta:
-            _fallos.append(time.time())
-    if not correcta:
+    # compare_digest compara sin dar pistas por el tiempo que tarda
+    if not CONTRASENA or not hmac.compare_digest(datos.contrasena.encode(), CONTRASENA.encode()):
         time.sleep(1)  # frena a quien intente adivinarla probando muchas
         raise HTTPException(status_code=401, detail="Contraseña incorrecta")
     request.session["autenticado"] = True

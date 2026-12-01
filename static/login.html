@@ -40,7 +40,7 @@
       if (respuesta.ok) {
         location.href = "/";
       } else {
-        error.textContent = (await respuesta.json().catch(() => ({}))).detail || "Contraseña incorrecta";
+        error.textContent = "Contraseña incorrecta";
         error.hidden = false;
         form.contrasena.select();
       }
