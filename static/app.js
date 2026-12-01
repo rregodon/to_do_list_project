@@ -1967,13 +1967,13 @@ async function crearPdfTarea(tareaId) {
 
   let pagina = doc.addPage([AN, AL]), y = AL - M;
   const nuevaPagina = () => { pagina = doc.addPage([AN, AL]); y = AL - M; };
-  const escribir = (s, { tam = 11, fuente = normal, color = rgb(0.1, 0.1, 0.12), sangria = 0, espacio = 4 } = {}) => {
+  const escribir = (s, { tam = 11, fuente = normal, color = rgb(0.1, 0.1, 0.12), sangria = 0, espacio = 4, dcha = 0 } = {}) => {
     for (const parrafo of String(s ?? "").split("\n").map((l) => texto(l, fuente))) {
       let linea = "";
       const salida = [];
       for (const palabra of parrafo.split(" ")) {
         const prueba = linea ? linea + " " + palabra : palabra;
-        if (fuente.widthOfTextAtSize(prueba, tam) > AN - 2 * M - sangria && linea) { salida.push(linea); linea = palabra; }
+        if (fuente.widthOfTextAtSize(prueba, tam) > AN - 2 * M - sangria - dcha && linea) { salida.push(linea); linea = palabra; }
         else linea = prueba;
       }
       salida.push(linea);
@@ -2005,6 +2005,23 @@ async function crearPdfTarea(tareaId) {
   // Portada: la tarea, sus notas, sus pasos y la lista de archivos
   escribir(t.titulo, { tam: 20, fuente: negrita, espacio: 2 });
   escribir(`${lista?.nombre ?? "Sin lista"} · ${new Date().toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })}`, { tam: 10, color: gris, espacio: 14 });
+
+  // Instrucciones para la IA: lo primero que lee
+  const asignatura = lista?.nombre ?? "esta asignatura";
+  const yInicio = y;
+  y -= 10;
+  escribir("Instrucciones para la IA", { tam: 13, fuente: negrita, sangria: 12 });
+  escribir(`Eres mi profesor de ${asignatura}. Este PDF tiene el material de la clase "${texto(t.titulo).trim()}": mis notas, los pasos, fotos, documentos, código y transcripciones. Con todo ello:`, { sangria: 12, dcha: 12, espacio: 3 });
+  [
+    "1. Explícame la clase paso a paso, desde lo básico y con ejemplos.",
+    "2. Céntrate en lo que entra en el examen (fíjate en mis notas).",
+    "3. Si hay código, explícalo línea a línea y avísame de los errores que veas.",
+    "4. Al final, hazme un resumen corto y ponme de 3 a 5 ejercicios, con las soluciones aparte.",
+    "Si algo del material no se entiende o falta, pregúntame antes de inventarlo.",
+  ].forEach((l) => escribir(l, { sangria: 20, dcha: 12, espacio: 1 }));
+  y -= 8;
+  pagina.drawRectangle({ x: M, y, width: AN - 2 * M, height: yInicio - y, borderColor: rgb(0.35, 0.34, 0.84), borderWidth: 1, opacity: 0, borderOpacity: 0.6 });
+  y -= 16;
   if (t.notas) { escribir("Notas", { tam: 13, fuente: negrita }); escribir(t.notas, { espacio: 12 }); }
   const pasos = pasosDe(tareaId);
   if (pasos.length) {
