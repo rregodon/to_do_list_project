@@ -1005,3 +1005,21 @@ html[data-tema="oscuro"] .acciones-caja, html[data-tema="oscuro"] .acciones-canc
 @media (prefers-reduced-motion: reduce) {
   .hoja-acciones, .accion, .archivo-entra, .velo-acciones, .visor, .visor img, .grabando { transition: none; }
 }
+
+/* ---------- Revisión: detalles ---------- */
+
+/* 10. "Añadir paso" sin hueco debajo (no hereda el relleno de los formularios de las hojas) */
+.hoja form.paso-nuevo { padding: 10px 15px; background: none; }
+.hoja .paso-nuevo input { height: auto; padding: 0; min-height: 0; border: 0; background: transparent; }
+
+/* 8. Nombres de lista largos: letra algo menor y como mucho 3 líneas, sin tapar la barra */
+.tarjeta-lista .nombre { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.tarjeta-lista .nombre.largo { font-size: 15px; }
+.tarjeta-lista > span:last-child { min-height: 0; }
+
+/* 9. iPad en horizontal: aprovechar el ancho */
+@media (min-width: 1000px) {
+  .pantalla { max-width: 980px; }
+  .rejilla { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px; }
+  .hoja { max-width: 680px; }
+}

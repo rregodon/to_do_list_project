@@ -422,7 +422,7 @@ function tarjetaLista(l) {
   },
     h("span", { class: "contador" }, String(pendientes.length)),
     h("span", {},
-      h("div", { class: "nombre" }, l.nombre),
+      h("div", { class: "nombre" + (l.nombre.length > 24 ? " largo" : "") }, l.nombre),
       importantes ? h("div", { class: "sub" }, `★ ${importantes} importante${importantes > 1 ? "s" : ""}`) : null,
       h("div", { class: "progreso" }, h("i", { style: `width:${hecho}%` })),
     ),
@@ -443,7 +443,7 @@ function tarjetaCarpeta(c) {
 
   if (aspecto === "ancha") {
     return h("button", { ...comun, class: "tarjeta-lista tarjeta-carpeta carpeta-ancha" },
-      h("div", { class: "nombre" }, c.nombre),
+      h("div", { class: "nombre" + (c.nombre.length > 24 ? " largo" : "") }, c.nombre),
       dentro.length
         ? h("div", { class: "mini-listas" }, dentro.slice(0, 6).map((l) => h("span", {
             class: "mini-lista", style: `--m:${colorCss(l.color)}`,
@@ -456,7 +456,7 @@ function tarjetaCarpeta(c) {
     aspecto === "normal" ? h("span", { class: "icono-carpeta" }, svg(ICONO_CARPETA)) : null,
     h("span", { class: "contador" }, String(pendientes)),
     h("span", {},
-      h("div", { class: "nombre" }, c.nombre),
+      h("div", { class: "nombre" + (c.nombre.length > 24 ? " largo" : "") }, c.nombre),
       h("div", { class: "sub" }, texto),
     ),
   );
