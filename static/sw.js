@@ -1,7 +1,7 @@
 // Service worker: guarda la app en el dispositivo para que abra al instante
 // (aunque el servidor esté "dormido") y funcione sin conexión.
 const CACHE = "tareas-v29";
-const ARCHIVOS = ["/", "/index.html", "/styles.css", "/app.js", "/manifest.json", "/icono-180.png", "/icono-512.png"];
+const ARCHIVOS = ["/", "/index.html", "/styles.css", "/app.js", "/manifest.json", "/icono-180.png", "/icono-512.png", "/vendor/pdf-lib.min.js"];
 
 self.addEventListener("install", (e) => {
   // cache: "reload" evita usar copias viejas del navegador al instalar la versión nueva
