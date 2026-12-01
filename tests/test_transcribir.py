@@ -46,7 +46,7 @@ def test_estado_sin_clave(cliente, monkeypatch):
 
 
 def test_transcribe_y_reduce_el_audio(cliente, groq, audio):
-    r = cliente.post("/api/transcribir?idioma=es", content=audio,
+    r = cliente.post("/api/transcribir?idioma=es&contexto=Clase%20de%20Criptograf%C3%ADa%3A%20RSA", content=audio,
                      headers={"Content-Type": "audio/mp4"})
     assert r.status_code == 200, r.text
     assert r.json() == {"texto": "Hola, esto es una prueba."}
@@ -56,6 +56,7 @@ def test_transcribe_y_reduce_el_audio(cliente, groq, audio):
     assert peticion.get_header("Authorization") == "Bearer clave-de-prueba"
     assert b'name="model"\r\n\r\nwhisper-large-v3' in peticion.data
     assert b'name="language"\r\n\r\nes' in peticion.data
+    assert 'name="prompt"\r\n\r\nClase de Criptografía: RSA'.encode() in peticion.data
     assert b'filename="voz.ogg"' in peticion.data and b"OggS" in peticion.data
 
 
@@ -67,3 +68,8 @@ def test_audio_vacio_o_roto(cliente, groq):
 
 def test_idioma_raro(cliente, groq):
     assert cliente.post("/api/transcribir?idioma=../x", content=b"a").status_code == 400
+
+
+def test_sin_contexto_no_manda_prompt(cliente, groq, audio):
+    assert cliente.post("/api/transcribir", content=audio).status_code == 200
+    assert b'name="prompt"' not in groq[0].data

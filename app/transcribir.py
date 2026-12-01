@@ -60,12 +60,12 @@ def reducir(origen: Path, carpeta: Path) -> list[Path]:
     return sorted(carpeta.glob("trozo-*.ogg"))
 
 
-def pedir_texto(archivo: Path, idioma: str) -> str:
+def pedir_texto(archivo: Path, idioma: str, contexto: str = "") -> str:
     """Llama a Groq (formato multipart, como un formulario web)."""
     frontera = uuid.uuid4().hex
     partes = []
     for nombre, valor in (("model", MODELO), ("language", idioma), ("response_format", "json"),
-                          ("temperature", "0")):
+                          ("temperature", "0"), *((("prompt", contexto),) if contexto else ())):
         partes.append(f'--{frontera}\r\nContent-Disposition: form-data; name="{nombre}"\r\n\r\n{valor}\r\n'.encode())
     partes.append(
         f'--{frontera}\r\nContent-Disposition: form-data; name="file"; filename="{archivo.name}"\r\n'
@@ -97,7 +97,9 @@ def estado():
 
 
 @router.post("")
-async def transcribir(request: Request, idioma: str = "es"):
+async def transcribir(request: Request, idioma: str = "es", contexto: str = ""):
+    # De qué va la clase (asignatura y tarea): ayuda a Whisper con las palabras técnicas
+    contexto = " ".join(contexto.split())[:400]
     if not clave():
         raise HTTPException(503, "Falta configurar GROQ_API_KEY")
     if not idioma.isalpha() or len(idioma) > 3:
@@ -120,5 +122,5 @@ async def transcribir(request: Request, idioma: str = "es"):
             raise HTTPException(422, "No se pudo leer el audio")
         if any(t.stat().st_size > MAX_GROQ for t in trozos):
             raise HTTPException(413, "El audio es demasiado grande")
-        textos = [await run_in_threadpool(pedir_texto, t, idioma) for t in trozos]
+        textos = [await run_in_threadpool(pedir_texto, t, idioma, contexto) for t in trozos]
     return {"texto": " ".join(t for t in textos if t)}

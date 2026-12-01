@@ -364,7 +364,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 26; // igual que el número de la caché en sw.js
+const VERSION_APP = 27; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -1639,7 +1639,9 @@ async function transcribirNota(info, { aviso = false } = {}) {
   pintarArchivos();
   try {
     const datos = await leerDatosArchivo(info.id);
-    const r = await fetch("/api/transcribir?idioma=es", {
+    const t = db.tareas[info.tarea_id], lista = t && db.proyectos[t.proyecto_id];
+    const contexto = t ? `Clase de ${lista?.nombre ?? "la asignatura"}: ${t.titulo}.` : "";
+    const r = await fetch(`/api/transcribir?idioma=es&contexto=${encodeURIComponent(contexto)}`, {
       method: "POST", headers: { "Content-Type": info.mime || "application/octet-stream" }, body: datos,
     });
     const res = await r.json().catch(() => ({}));
