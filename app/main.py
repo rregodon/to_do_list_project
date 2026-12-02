@@ -78,6 +78,7 @@ def sincronizar(datos: DatosSync, sesion: Session = Depends(obtener_sesion)):
         fila = contador(sesion, bloquear=True)
         fila.valor += 1
         version = fila.valor
+        guardados = {nombre: [] for nombre in TABLAS}
         for nombre, Tabla in TABLAS.items():
             for recibido in getattr(datos, nombre):
                 existente = sesion.get(Tabla, recibido.id)
@@ -87,8 +88,12 @@ def sincronizar(datos: DatosSync, sesion: Session = Depends(obtener_sesion)):
                     # Gana el cambio más reciente
                     existente.sqlmodel_update(recibido.model_dump())
                     existente.version = version
+                else:
+                    continue
+                guardados[nombre].append(recibido.model_dump())
         sesion.commit()
-        avisos.notificar(version)  # los demás dispositivos lo piden al momento
+        # Los demás dispositivos reciben el cambio al momento (con los datos, si son pocos)
+        avisos.notificar(version, guardados)
 
     # 2. Devolver todo lo que ha cambiado desde la última vez
     hasta = contador(sesion, bloquear=False).valor

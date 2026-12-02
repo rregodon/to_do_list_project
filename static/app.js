@@ -59,13 +59,13 @@ function nuevoId() {
 }
 
 // Guarda (crea o modifica) un registro y lo apunta para sincronizar
-function guardar(tipo, registro) {
+function guardar(tipo, registro, { repintar = true } = {}) {
   registro.actualizado = Math.max(Date.now(), (db[tipo][registro.id]?.actualizado ?? 0) + 1);
   db[tipo][registro.id] = registro;
   if (!db.pendientes[tipo].includes(registro.id)) db.pendientes[tipo].push(registro.id);
   persistir();
-  pintar();
-  programarSync(300);
+  if (repintar) pintar();
+  programarSync(0); // al momento (los cambios seguidos se juntan en un solo envío)
 }
 
 // Igual que guardar(), pero para muchos registros de golpe
@@ -77,7 +77,7 @@ function guardarVarios(tipo, registros) {
   }
   persistir();
   pintar();
-  programarSync(300);
+  programarSync(0);
 }
 
 const vivos = (tipo) => Object.values(db[tipo]).filter((r) => !r.borrado);
@@ -92,9 +92,11 @@ function programarSync(ms = 0) {
   temporizadorSync = setTimeout(sincronizar, ms);
 }
 
+let otraVez = false; // llegó un cambio mientras se sincronizaba: repetir al terminar
 async function sincronizar() {
-  if (sincronizando) return programarSync(1000);
+  if (sincronizando) { otraVez = true; return; }
   sincronizando = true;
+  otraVez = false;
   const envio = { cursor: db.cursor };
   for (const tipo of TIPOS) {
     envio[tipo] = db.pendientes[tipo].map((id) => db[tipo][id]).filter(Boolean);
@@ -119,19 +121,8 @@ async function sincronizar() {
       db.pendientes[tipo] = db.pendientes[tipo].filter(
         (id) => !enviados.has(id) || db[tipo][id].actualizado !== enviados.get(id)
       );
-      // Aplicar lo que llega de otros dispositivos (gana el cambio más reciente)
-      for (const r of recibido[tipo] ?? []) {
-        const local = db[tipo][r.id];
-        if (!local || r.actualizado >= local.actualizado) db[tipo][r.id] = r;
-      }
     }
-    const hayCambios = TIPOS.some((tipo) => recibido[tipo]?.length);
-    db.cursor = recibido.cursor;
-    db.ultimaSync = Date.now();
-    persistir();
-    if (recibido.ajustes?.length) cargarAjustesCompartidos();
-    if (hayCambios) pintar();
-    mostrarEstadoSync();
+    aplicarRecibido(recibido, recibido.cursor);
   } catch (error) {
     mostrarEstadoSync(
       !navigator.onLine ? "Sin conexión"
@@ -141,7 +132,25 @@ async function sincronizar() {
     programarSync(30000); // reintentar dentro de 30 s
   } finally {
     sincronizando = false;
+    if (otraVez) programarSync(0);
   }
+}
+
+// Aplica lo que llega de otros dispositivos (gana el cambio más reciente)
+function aplicarRecibido(recibido, cursor) {
+  for (const tipo of TIPOS) {
+    for (const r of recibido[tipo] ?? []) {
+      const local = db[tipo][r.id];
+      if (!local || r.actualizado >= local.actualizado) db[tipo][r.id] = r;
+    }
+  }
+  const hayCambios = TIPOS.some((tipo) => recibido[tipo]?.length);
+  db.cursor = Math.max(db.cursor, cursor);
+  db.ultimaSync = Date.now();
+  persistir();
+  if (recibido.ajustes?.length) cargarAjustesCompartidos();
+  if (hayCambios) pintar();
+  mostrarEstadoSync();
 }
 
 function mostrarEstadoSync(texto) {
@@ -768,7 +777,15 @@ function alternarCompletada(id, celebrar = true) {
   if (fila && !fila.classList.contains("celebrando")) {
     fila.classList.add("celebrando");
     vibrar();
-    setTimeout(() => alternarCompletada(id, false), 260);
+    // Se guarda y se envía ya (los otros dispositivos lo ven al instante);
+    // aquí la tarea baja a "Completadas" cuando termina la animación
+    t.completada = true;
+    t.completada_en = Date.now();
+    guardar("tareas", t, { repintar: false });
+    setTimeout(() => {
+      pintar();
+      avisar("Tarea completada", () => alternarCompletada(id));
+    }, 260);
     return;
   }
   t.completada = !t.completada;
@@ -2541,7 +2558,15 @@ let escucha = null;
 function escucharCambios() {
   if (escucha || !window.EventSource || document.hidden) return;
   escucha = new EventSource("/api/eventos");
-  escucha.onmessage = (e) => { if (Number(e.data) > db.cursor) programarSync(0); };
+  escucha.onmessage = (e) => {
+    let aviso;
+    try { aviso = JSON.parse(e.data); } catch { return; }
+    if (typeof aviso === "number") aviso = { v: aviso };
+    if (aviso.v <= db.cursor) return; // ya lo tenemos
+    // Si el aviso trae los cambios y es justo el siguiente, se aplican sin pedir nada
+    if (aviso.cambios && aviso.v === db.cursor + 1 && !sincronizando) return aplicarRecibido(aviso.cambios, aviso.v);
+    programarSync(0);
+  };
   escucha.onopen = () => programarSync(0); // por si algo cambió mientras no se escuchaba
 }
 function dejarDeEscuchar() {

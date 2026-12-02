@@ -114,3 +114,31 @@ def test_migracion_anade_columnas_nuevas(tmp_path, monkeypatch):
     database.crear_tablas()
     con = sqlite3.connect(ruta)
     assert con.execute("SELECT carpeta, carpeta_id FROM proyecto").fetchone() == (0, None)
+
+
+def test_avisa_a_los_demas_con_los_cambios(cliente, monkeypatch):
+    from app import avisos
+    avisados = []
+    monkeypatch.setattr(avisos, "notificar", lambda v, cambios=None: avisados.append((v, cambios)))
+    sync(cliente, tareas=[tarea()])
+    assert avisados[0][0] == 1 and avisados[0][1]["tareas"][0]["id"] == "t1"
+    sync(cliente)  # sin cambios: no se avisa a nadie
+    sync(cliente, tareas=[tarea(actualizado=500)])  # más viejo: no se guarda ni se avisa con él
+    assert len(avisados) == 2 and avisados[1][1]["tareas"] == []
+
+
+def test_aviso_sin_datos_si_son_muchos():
+    import asyncio
+    from app import avisos
+    cola = asyncio.Queue()
+    bucle = asyncio.new_event_loop()
+    avisos._bucle, avisos._colas = bucle, {cola}
+    try:
+        avisos.notificar(3, {"tareas": [{"id": str(i)} for i in range(500)]})
+        avisos.notificar(4, {"tareas": [{"id": "x"}]})
+        bucle.run_until_complete(asyncio.sleep(0))
+        assert cola.get_nowait() == '{"v":3}'
+        assert '"cambios"' in cola.get_nowait()
+    finally:
+        avisos._bucle, avisos._colas = None, set()
+        bucle.close()
