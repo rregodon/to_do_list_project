@@ -65,7 +65,7 @@ function guardar(tipo, registro) {
   if (!db.pendientes[tipo].includes(registro.id)) db.pendientes[tipo].push(registro.id);
   persistir();
   pintar();
-  programarSync(800);
+  programarSync(300);
 }
 
 // Igual que guardar(), pero para muchos registros de golpe
@@ -77,7 +77,7 @@ function guardarVarios(tipo, registros) {
   }
   persistir();
   pintar();
-  programarSync(800);
+  programarSync(300);
 }
 
 const vivos = (tipo) => Object.values(db[tipo]).filter((r) => !r.borrado);
@@ -364,7 +364,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 30; // igual que el número de la caché en sw.js
+const VERSION_APP = 31; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -2534,12 +2534,45 @@ cargarArchivos().then(limpiarArchivosBorrados).then(() => { pintar(); recuperarG
 mostrarEstadoSync();
 sincronizar();
 
-// Sincronizar al volver a la app y cada minuto mientras está abierta
+// ---------- Sincronización al instante ----------
+// Con la app abierta se escucha al servidor (/api/eventos): en cuanto otro
+// dispositivo guarda un cambio, llega un aviso y se piden los cambios al momento.
+let escucha = null;
+function escucharCambios() {
+  if (escucha || !window.EventSource || document.hidden) return;
+  escucha = new EventSource("/api/eventos");
+  escucha.onmessage = (e) => { if (Number(e.data) > db.cursor) programarSync(0); };
+  escucha.onopen = () => programarSync(0); // por si algo cambió mientras no se escuchaba
+}
+function dejarDeEscuchar() {
+  escucha?.close();
+  escucha = null;
+}
+
+// Al salir de la app, lo que quede por enviar se manda ya (aunque iOS la congele después)
+function enviarAntesDeSalir() {
+  const envio = { cursor: db.cursor };
+  let hay = false;
+  for (const tipo of TIPOS) {
+    envio[tipo] = db.pendientes[tipo].map((id) => db[tipo][id]).filter(Boolean);
+    hay ||= envio[tipo].length > 0;
+  }
+  if (!hay) return;
+  const cuerpo = JSON.stringify(envio);
+  // sendBeacon sigue aunque la app se cierre; si no cabe, se manda normal
+  if (cuerpo.length < 60000 && navigator.sendBeacon?.("/api/sync", new Blob([cuerpo], { type: "application/json" }))) return;
+  sincronizar();
+}
+
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") { pintar(); sincronizar(); }
+  if (document.visibilityState === "visible") { pintar(); sincronizar(); escucharCambios(); }
+  else { enviarAntesDeSalir(); dejarDeEscuchar(); }
 });
-window.addEventListener("online", () => { sincronizar(); transcribirPendientes(); });
-setInterval(() => document.visibilityState === "visible" && sincronizar(), 60000);
+addEventListener("pagehide", enviarAntesDeSalir);
+window.addEventListener("online", () => { sincronizar(); transcribirPendientes(); dejarDeEscuchar(); escucharCambios(); });
+escucharCambios();
+// Por si la escucha falla: cada 20 s mientras la app está abierta
+setInterval(() => document.visibilityState === "visible" && sincronizar(), 20000);
 
 if ("serviceWorker" in navigator) {
   // Al volver a la app se mira si hay versión nueva; cuando llega, la app se recarga sola

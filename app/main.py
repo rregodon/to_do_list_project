@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth, push, transcribir
+from . import auth, avisos, push, transcribir
 from .database import crear_tablas, obtener_sesion
 from .models import Ajuste, Contador, DatosSync, Etiqueta, Proyecto, Tarea
 
@@ -38,6 +38,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(push.router)
 app.include_router(transcribir.router)
+app.include_router(avisos.router)
 
 
 @app.middleware("http")
@@ -87,6 +88,7 @@ def sincronizar(datos: DatosSync, sesion: Session = Depends(obtener_sesion)):
                     existente.sqlmodel_update(recibido.model_dump())
                     existente.version = version
         sesion.commit()
+        avisos.notificar(version)  # los demás dispositivos lo piden al momento
 
     # 2. Devolver todo lo que ha cambiado desde la última vez
     hasta = contador(sesion, bloquear=False).valor
