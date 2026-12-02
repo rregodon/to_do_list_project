@@ -41,6 +41,7 @@ class ProyectoBase(Comun):
     orden: float = 0
     carpeta: bool = False  # True = es una carpeta que agrupa listas
     carpeta_id: str | None = Field(default=None, max_length=40)  # carpeta en la que está esta lista
+    palabras: str | None = Field(default=None, max_length=600)  # términos de la asignatura (ayudan a transcribir)
 
     @field_validator("color")
     @classmethod

@@ -106,3 +106,16 @@ def test_idioma_raro(cliente, groq):
 def test_sin_contexto_no_manda_prompt(cliente, groq, audio):
     assert esperar(cliente, cliente.post("/api/transcribir", content=audio))["estado"] == "listo"
     assert b'name="prompt"' not in groq[0].data
+
+
+def test_quita_texto_inventado():
+    seg = lambda t, **k: {"text": t, "no_speech_prob": 0.1, "avg_logprob": -0.3, "compression_ratio": 1.5, **k}
+    respuesta = {"text": "todo", "segments": [
+        seg(" Hoy vemos los qubits."),
+        seg(" Gracias por ver el video."),                      # frase típica inventada
+        seg(" Mmm", no_speech_prob=0.9, avg_logprob=-1.5),      # silencio
+        seg(" la la la la la la", compression_ratio=3.1),       # bucle repetido
+        seg(" El algoritmo de Shor."), seg(" El algoritmo de Shor."),
+    ]}
+    assert transcribir.limpiar_texto(respuesta) == "Hoy vemos los qubits. El algoritmo de Shor."
+    assert transcribir.limpiar_texto({"text": " solo texto "}) == "solo texto"

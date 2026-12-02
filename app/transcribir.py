@@ -7,6 +7,7 @@ guarda en el servidor: se borra en cuanto hay texto.
 Necesita la variable de entorno GROQ_API_KEY (gratis en console.groq.com).
 """
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -44,13 +45,13 @@ def ffmpeg() -> str | None:
 
 
 def reducir(origen: Path, carpeta: Path) -> list[Path]:
-    """Convierte el audio a voz ligera (opus 16 kbps, ~7 MB por hora).
+    """Convierte el audio a voz ligera (opus 32 kbps, ~14 MB por hora).
     Devuelve uno o varios trozos que caben en Groq."""
     exe = ffmpeg()
     if not exe:
         return [origen]
     base = ["-hide_banner", "-loglevel", "error", "-y", "-i", str(origen),
-            "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "16k"]
+            "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k"]
     salida = carpeta / "voz.ogg"
     subprocess.run([exe, *base, str(salida)], check=True, timeout=900)
     if salida.stat().st_size <= MAX_GROQ:
@@ -61,11 +62,35 @@ def reducir(origen: Path, carpeta: Path) -> list[Path]:
     return sorted(carpeta.glob("trozo-*.ogg"))
 
 
+# Frases que Whisper se inventa en silencios o ruido (vienen de subtítulos de vídeos)
+INVENTADAS = re.compile(
+    r"amara\.org|subtítulos (realizados|por)|gracias por ver|suscríbete|dale (a )?like|"
+    r"nos vemos en el (próximo|siguiente) (vídeo|video)", re.I)
+
+
+def limpiar_texto(respuesta: dict) -> str:
+    """Quita los trozos en los que Whisper no oía voz o se repetía (suele inventarse texto ahí)."""
+    segmentos = respuesta.get("segments")
+    if not segmentos:
+        return respuesta.get("text", "").strip()
+    buenos = []
+    for seg in segmentos:
+        texto = seg.get("text", "").strip()
+        sin_voz = seg.get("no_speech_prob", 0) > 0.6 and seg.get("avg_logprob", 0) < -1.0
+        repetido = seg.get("compression_ratio", 0) > 2.4
+        if not texto or sin_voz or repetido or INVENTADAS.search(texto):
+            continue
+        if buenos and texto == buenos[-1]:  # la misma frase dos veces seguidas
+            continue
+        buenos.append(texto)
+    return " ".join(buenos)
+
+
 def pedir_texto(archivo: Path, idioma: str, contexto: str = "") -> str:
     """Llama a Groq (formato multipart, como un formulario web)."""
     frontera = uuid.uuid4().hex
     partes = []
-    for nombre, valor in (("model", MODELO), ("language", idioma), ("response_format", "json"),
+    for nombre, valor in (("model", MODELO), ("language", idioma), ("response_format", "verbose_json"),
                           ("temperature", "0"), *((("prompt", contexto),) if contexto else ())):
         partes.append(f'--{frontera}\r\nContent-Disposition: form-data; name="{nombre}"\r\n\r\n{valor}\r\n'.encode())
     partes.append(
@@ -80,7 +105,7 @@ def pedir_texto(archivo: Path, idioma: str, contexto: str = "") -> str:
     })
     try:
         with urllib.request.urlopen(peticion, timeout=600) as respuesta:
-            return json.loads(respuesta.read()).get("text", "").strip()
+            return limpiar_texto(json.loads(respuesta.read()))
     except urllib.error.HTTPError as error:
         if error.code == 401:
             raise HTTPException(502, "La clave de Groq no es válida")
@@ -146,7 +171,7 @@ def procesar(trabajo_id: str, carpeta: Path, origen: Path, tipo: str, idioma: st
 @router.post("", status_code=202)
 async def transcribir(request: Request, idioma: str = "es", contexto: str = ""):
     # De qué va la clase (asignatura y tarea): ayuda a Whisper con las palabras técnicas
-    contexto = " ".join(contexto.split())[:400]
+    contexto = " ".join(contexto.split())[:800]
     if not clave():
         raise HTTPException(503, "Falta configurar GROQ_API_KEY")
     if not idioma.isalpha() or len(idioma) > 3:

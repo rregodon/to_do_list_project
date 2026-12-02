@@ -33,8 +33,8 @@ COLUMNAS_GRANDES = {
 
 # Columnas añadidas después de crear las tablas (create_all no las añade solo)
 COLUMNAS_NUEVAS = {
-    "proyecto": {"carpeta": "BOOLEAN NOT NULL DEFAULT FALSE", "carpeta_id": "VARCHAR(40)"},
-    "etiqueta": {"carpeta": "BOOLEAN NOT NULL DEFAULT FALSE", "carpeta_id": "VARCHAR(40)"},
+    "proyecto": {"carpeta": "BOOLEAN NOT NULL DEFAULT FALSE", "carpeta_id": "VARCHAR(40)", "palabras": "VARCHAR(600)"},
+    "etiqueta": {"carpeta": "BOOLEAN NOT NULL DEFAULT FALSE", "carpeta_id": "VARCHAR(40)", "palabras": "VARCHAR(600)"},
 }
 
 

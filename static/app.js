@@ -373,7 +373,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 31; // igual que el número de la caché en sw.js
+const VERSION_APP = 32; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -1210,6 +1210,7 @@ function pintarFormLista() {
   // Una lista puede ir dentro de una carpeta
   const opciones = carpetas();
   $("grupo-carpeta").hidden = esCarpeta || !opciones.length;
+  $("grupo-palabras").hidden = esCarpeta;
   $("select-carpeta").replaceChildren(
     h("option", { value: "" }, "Ninguna (en el inicio)"),
     ...opciones.map((c) => h("option", { value: c.id }, c.nombre)),
@@ -1223,6 +1224,7 @@ function abrirFormLista(id) {
   const l = id ? db.proyectos[id] : null;
   tipoElegido = l?.carpeta ? "carpeta" : "lista";
   $("form-lista").nombre.value = l?.nombre ?? "";
+  $("form-lista").palabras.value = l?.palabras ?? "";
   colorElegido = l?.color ?? ajustes.colorDefecto;
   pintarColoresLista();
   pintarFormLista();
@@ -1237,10 +1239,11 @@ $("form-lista").addEventListener("submit", (e) => {
   if (!nombre) return e.preventDefault();
   const esCarpeta = tipoElegido === "carpeta";
   const carpeta_id = esCarpeta ? null : ($("select-carpeta").value || null);
+  const palabras = esCarpeta ? null : (e.target.palabras.value.replace(/\s+/g, " ").trim() || null);
   if (listaEditando) {
-    guardar("proyectos", { ...db.proyectos[listaEditando], nombre, color: colorElegido, carpeta_id });
+    guardar("proyectos", { ...db.proyectos[listaEditando], nombre, color: colorElegido, carpeta_id, palabras });
   } else {
-    const nueva = { id: nuevoId(), nombre, color: colorElegido, orden: Date.now(), borrado: false, carpeta: esCarpeta, carpeta_id };
+    const nueva = { id: nuevoId(), nombre, color: colorElegido, orden: Date.now(), borrado: false, carpeta: esCarpeta, carpeta_id, palabras };
     guardar("proyectos", nueva);
     if (esCarpeta) abrirCarpeta(nueva.id);
     else { carpetaAbierta = carpeta_id; abrirLista(nueva.id); }
@@ -1670,7 +1673,9 @@ async function transcribirNota(info, { aviso = false } = {}) {
     if (!info.trabajo) {
       const datos = await leerDatosArchivo(info.id);
       const t = db.tareas[info.tarea_id], lista = t && db.proyectos[t.proyecto_id];
-      const contexto = t ? `Clase de ${lista?.nombre ?? "la asignatura"}: ${t.titulo}.` : "";
+      // Whisper usa esto como pista: asignatura, tema y palabras clave de la lista
+      const contexto = t ? `Clase universitaria de ${lista?.nombre ?? "la asignatura"}: ${t.titulo}.` +
+        (lista?.palabras ? ` Términos: ${lista.palabras}.` : "") : "";
       const r = await fetch(`/api/transcribir?idioma=es&contexto=${encodeURIComponent(contexto)}`, {
         method: "POST", headers: { "Content-Type": info.mime || "application/octet-stream" }, body: datos,
       });
@@ -2221,7 +2226,24 @@ async function crearPdfTarea(tareaId) {
   const yInicio = y;
   y -= 10;
   escribir("Instrucciones para la IA", { tam: 13, fuente: negrita, sangria: 12 });
-  escribir(`Eres mi profesor de ${asignatura}. Este PDF tiene el material de la clase "${texto(t.titulo).trim()}": mis notas, los pasos, fotos, documentos, código y transcripciones. Con todo ello:`, { sangria: 12, dcha: 12, espacio: 3 });
+  escribir(`Eres mi profesor de ${asignatura}. Este PDF tiene el material de la clase "${texto(t.titulo).trim()}": mis notas, los pasos, fotos, documentos, código y transcripciones.`, { sangria: 12, dcha: 12, espacio: 3 });
+  // Si hay notas de voz transcritas: primero que corrija la transcripción (es automática y tiene errores)
+  if (archivos.some((a) => a.tipo === "voz" && a.transcripcion)) {
+    escribir("Primero, corrige la transcripción de las notas de voz (es automática y tiene errores de reconocimiento de voz):", { sangria: 12, dcha: 12, espacio: 2, fuente: negrita, tam: 10 });
+    [
+      `a) Corrige los términos técnicos mal reconocidos usando el contexto y las fotos de la pizarra${lista?.palabras ? ` (términos que deberían aparecer: ${lista.palabras})` : ""}.`,
+      "b) Elimina las frases que no tengan relación con la clase (ruido, conversaciones ajenas, texto inventado por el transcriptor).",
+      "c) Escribe las fórmulas en LaTeX, tomándolas de las fotos cuando estén ahí.",
+      "d) NO inventes contenido. Si un fragmento no se puede reconstruir con seguridad, escribe [ILEGIBLE: resumen de lo que parece decir].",
+      "e) Marca con [DUDOSO] cada corrección que no sea evidente.",
+      "f) Mantén el orden de la clase y la notación del profesor.",
+      "Devuélveme la transcripción corregida en párrafos, con una lista de los fragmentos ILEGIBLES y DUDOSOS al final.",
+    ].forEach((l) => escribir(l, { sangria: 20, dcha: 12, espacio: 1, tam: 10 }));
+    y -= 4;
+    escribir("Después, con todo el material:", { sangria: 12, dcha: 12, espacio: 2, fuente: negrita, tam: 10 });
+  } else {
+    escribir("Con todo ello:", { sangria: 12, dcha: 12, espacio: 2 });
+  }
   [
     "1. Explícame la clase paso a paso, desde lo básico y con ejemplos.",
     "2. Céntrate en lo que entra en el examen (fíjate en mis notas).",
