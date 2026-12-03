@@ -2,7 +2,7 @@
 <html lang="es" data-tema="claro">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>Tareas</title>
   <meta name="theme-color" content="#dbe7f2">
   <!-- Para poder "instalarla" en la pantalla de inicio del iPhone/iPad -->
@@ -13,6 +13,26 @@
   <link rel="apple-touch-icon" href="icono-180.png">
   <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="styles.css">
+  <script>
+    // Al volver a abrir la app en el iPad, iOS a veces la enseña ampliada un momento
+    // antes de colocarla bien. Mientras esté ampliada no se muestra nada.
+    (function () {
+      var v = window.visualViewport, r = document.documentElement;
+      if (!v) return;
+      var espera;
+      function mirar() {
+        var ampliada = v.scale > 1.01;
+        r.classList.toggle("acomodando", ampliada);
+        // por si acaso, nunca más de 1,5 s sin ver la app
+        clearTimeout(espera);
+        if (ampliada) espera = setTimeout(function () { r.classList.remove("acomodando"); }, 1500);
+      }
+      mirar();
+      v.addEventListener("resize", mirar);
+      window.addEventListener("pageshow", mirar);
+      document.addEventListener("visibilitychange", mirar);
+    })();
+  </script>
 </head>
 <body>
   <div class="fondo" id="fondo"></div>
