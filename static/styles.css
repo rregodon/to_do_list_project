@@ -1087,4 +1087,3 @@ html.ventana-abierta, html.ventana-abierta body { overflow: hidden; }
 
 /* Mientras iOS coloca la pantalla (ver index.html), no se enseña la app ampliada */
 html.acomodando body { visibility: hidden; }
-html.en-segundo-plano body { visibility: hidden; }

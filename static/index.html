@@ -14,35 +14,19 @@
   <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="styles.css">
   <script>
-    // Al volver a abrir la app en el iPad, iOS a veces la enseña ampliada un momento
-    // antes de colocarla bien. Mientras esté ampliada no se muestra nada.
-    (function () {
-      var v = window.visualViewport, r = document.documentElement;
-      if (!v) return;
-      var espera;
-      function mirar() {
-        var ampliada = v.scale > 1.01;
-        r.classList.toggle("acomodando", ampliada);
-        // por si acaso, nunca más de 1,5 s sin ver la app
-        clearTimeout(espera);
-        if (ampliada) espera = setTimeout(function () { r.classList.remove("acomodando"); }, 1500);
-      }
-      mirar();
-      v.addEventListener("resize", mirar);
-      window.addEventListener("pageshow", mirar);
-      document.addEventListener("visibilitychange", mirar);
-    })();
-    // Al salir de la app, iOS guarda una "foto" de la pantalla y al volver la enseña
-    // ampliada un momento (en el iPad girado). Si al salir se ve solo el fondo, esa
-    // foto es lisa y no se nota; al volver aparece todo a la vez.
+    // Al abrir la app desde cero con el iPad en horizontal, iOS la dibuja primero con
+    // otro tamaño (se ve ampliada) y luego la recoloca. Mientras se coloca no se
+    // enseña nada: se espera a que el tamaño de la pantalla deje de cambiar.
     (function () {
       var r = document.documentElement;
-      function ocultar() { r.classList.add("en-segundo-plano"); }
-      function mostrar() { requestAnimationFrame(function () { r.classList.remove("en-segundo-plano"); }); }
-      document.addEventListener("visibilitychange", function () { document.hidden ? ocultar() : mostrar(); });
-      window.addEventListener("pagehide", ocultar);
-      window.addEventListener("pageshow", mostrar);
-      window.addEventListener("blur", function () { if (document.hidden) ocultar(); });
+      var horizontal = Math.abs(window.orientation || 0) === 90 || innerWidth > innerHeight;
+      if (!horizontal) return;
+      r.classList.add("acomodando");
+      var t, fin = function () { r.classList.remove("acomodando"); removeEventListener("resize", esperar); };
+      function esperar() { clearTimeout(t); t = setTimeout(fin, 250); }
+      addEventListener("resize", esperar);
+      esperar();
+      setTimeout(fin, 1200); // nunca más de 1,2 s
     })();
   </script>
 </head>
