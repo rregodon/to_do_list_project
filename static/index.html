@@ -32,6 +32,18 @@
       window.addEventListener("pageshow", mirar);
       document.addEventListener("visibilitychange", mirar);
     })();
+    // Al salir de la app, iOS guarda una "foto" de la pantalla y al volver la enseña
+    // ampliada un momento (en el iPad girado). Si al salir se ve solo el fondo, esa
+    // foto es lisa y no se nota; al volver aparece todo a la vez.
+    (function () {
+      var r = document.documentElement;
+      function ocultar() { r.classList.add("en-segundo-plano"); }
+      function mostrar() { requestAnimationFrame(function () { r.classList.remove("en-segundo-plano"); }); }
+      document.addEventListener("visibilitychange", function () { document.hidden ? ocultar() : mostrar(); });
+      window.addEventListener("pagehide", ocultar);
+      window.addEventListener("pageshow", mostrar);
+      window.addEventListener("blur", function () { if (document.hidden) ocultar(); });
+    })();
   </script>
 </head>
 <body>
