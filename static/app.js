@@ -373,7 +373,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 32; // igual que el número de la caché en sw.js
+const VERSION_APP = 33; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -2620,6 +2620,57 @@ window.addEventListener("online", () => { sincronizar(); transcribirPendientes()
 escucharCambios();
 // Por si la escucha falla: cada 20 s mientras la app está abierta
 setInterval(() => document.visibilityState === "visible" && sincronizar(), 20000);
+
+// ---------- Tirar hacia abajo para actualizar ----------
+// Arriba del todo, arrastrar hacia abajo y soltar: trae los cambios de los otros
+// dispositivos y mira si hay versión nueva de la app.
+const UMBRAL_TIRAR = 70;
+let tirar = null;
+const indicadorTirar = h("div", { class: "tirar", "aria-hidden": "true" }, h("span", { class: "tirar-icono" }, "↓"));
+document.body.append(indicadorTirar);
+function ponerTirar(dist, estado) {
+  indicadorTirar.style.setProperty("--d", `${dist}px`);
+  indicadorTirar.dataset.estado = estado;
+}
+document.addEventListener("touchstart", (e) => {
+  if (e.touches.length !== 1 || window.scrollY > 0 || arrastre || document.querySelector("dialog[open]") ||
+      indicadorTirar.dataset.estado === "cargando") return;
+  tirar = { x: e.touches[0].clientX, y: e.touches[0].clientY, activo: false };
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (!tirar) return;
+  const dx = e.touches[0].clientX - tirar.x, dy = e.touches[0].clientY - tirar.y;
+  if (!tirar.activo) {
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { tirar = null; return; } // gesto lateral
+    if (dy < 8 || window.scrollY > 0 || arrastre) { if (dy < -4) tirar = null; return; }
+    tirar.activo = true;
+  }
+  const dist = Math.min(110, Math.max(0, dy) * 0.55);
+  tirar.dist = dist;
+  ponerTirar(dist, dist >= UMBRAL_TIRAR ? "listo" : "tirando");
+}, { passive: true });
+document.addEventListener("touchend", () => {
+  if (!tirar) return;
+  const listo = tirar.activo && tirar.dist >= UMBRAL_TIRAR && !arrastre;
+  tirar = null;
+  if (listo) actualizarTodo(); else ponerTirar(0, "");
+});
+document.addEventListener("touchcancel", () => { tirar = null; ponerTirar(0, ""); });
+async function actualizarTodo() {
+  ponerTirar(UMBRAL_TIRAR, "cargando");
+  const inicio = Date.now();
+  try {
+    await sincronizar();
+    // Si ya había una sincronización en marcha, esperar a que acabe
+    for (let i = 0; i < 50 && sincronizando; i++) await new Promise((r) => setTimeout(r, 100));
+    const registro = await navigator.serviceWorker?.getRegistration();
+    await registro?.update().catch(() => {});
+    pintar();
+  } finally {
+    await new Promise((r) => setTimeout(r, Math.max(0, 600 - (Date.now() - inicio))));
+    ponerTirar(0, "");
+  }
+}
 
 if ("serviceWorker" in navigator) {
   // Al volver a la app se mira si hay versión nueva; cuando llega, la app se recarga sola
