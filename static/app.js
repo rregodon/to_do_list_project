@@ -373,7 +373,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 35; // igual que el número de la caché en sw.js
+const VERSION_APP = 36; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 

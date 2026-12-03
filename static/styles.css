@@ -1085,5 +1085,3 @@ html.ventana-abierta, html.ventana-abierta body { overflow: hidden; }
 }
 @keyframes girar-tirar { to { transform: rotate(360deg); } }
 
-/* Mientras iOS coloca la pantalla (ver index.html), no se enseña la app ampliada */
-html.acomodando body { visibility: hidden; }
