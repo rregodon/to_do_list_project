@@ -1085,3 +1085,6 @@ html.ventana-abierta, html.ventana-abierta body { overflow: hidden; }
 }
 @keyframes girar-tirar { to { transform: rotate(360deg); } }
 
+
+/* Sin zoom: ni con doble toque ni pellizcando (Pedro no lo quiere) */
+html { touch-action: manipulation; }
