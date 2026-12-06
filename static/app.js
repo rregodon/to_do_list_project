@@ -93,6 +93,10 @@ function programarSync(ms = 0) {
 }
 
 let otraVez = false; // llegó un cambio mientras se sincronizaba: repetir al terminar
+// Al abrir la app (o volver tras un rato) aún no sabemos si hay cambios de otros
+// dispositivos: hasta que conteste el servidor se dice "Conectando…", no la hora vieja
+let alDia = false;
+let ocultaDesde = 0;
 async function sincronizar() {
   if (sincronizando) { otraVez = true; return; }
   sincronizando = true;
@@ -122,6 +126,7 @@ async function sincronizar() {
         (id) => !enviados.has(id) || db[tipo][id].actualizado !== enviados.get(id)
       );
     }
+    alDia = true;
     aplicarRecibido(recibido, recibido.cursor);
   } catch (error) {
     mostrarEstadoSync(
@@ -156,7 +161,9 @@ function aplicarRecibido(recibido, cursor) {
 function mostrarEstadoSync(texto) {
   if (texto === undefined) {
     const pendientes = TIPOS.reduce((n, t) => n + db.pendientes[t].length, 0);
-    texto = pendientes
+    texto = !alDia && navigator.onLine
+      ? "Conectando con el servidor…"
+      : pendientes
       ? `${pendientes} cambio(s) por sincronizar`
       : db.ultimaSync
         ? `Sincronizado a las ${new Date(db.ultimaSync).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`
@@ -373,7 +380,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 37; // igual que el número de la caché en sw.js
+const VERSION_APP = 38; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -2612,8 +2619,10 @@ function enviarAntesDeSalir() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") { pintar(); sincronizar(); escucharCambios(); }
-  else { enviarAntesDeSalir(); dejarDeEscuchar(); }
+  if (document.visibilityState === "visible") {
+    if (ocultaDesde && Date.now() - ocultaDesde > 10 * 60000) { alDia = false; mostrarEstadoSync(); }
+    pintar(); sincronizar(); escucharCambios();
+  } else { ocultaDesde = Date.now(); enviarAntesDeSalir(); dejarDeEscuchar(); }
 });
 addEventListener("pagehide", enviarAntesDeSalir);
 window.addEventListener("online", () => { sincronizar(); transcribirPendientes(); dejarDeEscuchar(); escucharCambios(); });
