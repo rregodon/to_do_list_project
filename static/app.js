@@ -380,7 +380,7 @@ $("btn-editar-carpeta").addEventListener("click", () => abrirFormLista(carpetaAb
 // Antes de redibujar se apunta dónde estaba cada elemento; después, cada uno
 // se desliza desde su sitio anterior al nuevo (técnica "FLIP"). Los nuevos aparecen suaves.
 
-const VERSION_APP = 39; // igual que el número de la caché en sw.js
+const VERSION_APP = 40; // igual que el número de la caché en sw.js
 
 const SUAVE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -2629,18 +2629,6 @@ window.addEventListener("online", () => { sincronizar(); transcribirPendientes()
 escucharCambios();
 // Por si la escucha falla: cada 20 s mientras la app está abierta
 setInterval(() => document.visibilityState === "visible" && sincronizar(), 20000);
-
-// Diagnóstico del arranque (ver index.html): se enseña en Ajustes
-function pintarDiagnostico() {
-  let d = null;
-  try { d = JSON.parse(localStorage.getItem("diag-arranque")); } catch {}
-  const el = $("diag-arranque");
-  if (!d || !el) return;
-  el.hidden = false;
-  el.textContent = `Arranque ${new Date(d.cuando).toLocaleString("es-ES")} · ${d.app ? "app" : "Safari"}\n` +
-    "ms evento ventana visible ancho pantalla giro z título\n" + d.marcas.map((m) => m.join(" ")).join("\n");
-}
-$("btn-ajustes")?.addEventListener("click", () => setTimeout(pintarDiagnostico, 50));
 
 // Sin zoom al pellizcar: iOS no hace caso a maximum-scale, pero sí a esto
 for (const tipo of ["gesturestart", "gesturechange"]) document.addEventListener(tipo, (e) => e.preventDefault(), { passive: false });

@@ -32,34 +32,6 @@
   <link rel="apple-touch-startup-image" media="screen and (device-width: 1032px) and (device-height: 1376px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="inicio/ipad-2064x2752.png">
   <link rel="apple-touch-startup-image" media="screen and (device-width: 1032px) and (device-height: 1376px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)" href="inicio/ipad-2752x2064.png">
   <link rel="manifest" href="manifest.json">
-  <script>
-    // Diagnóstico del zoom al abrir en el iPad: apunta qué tamaño de pantalla da iOS
-    // durante los primeros 2,5 s y se ve en Ajustes (abajo del todo). Temporal.
-    (function () {
-      var t0 = performance.now(), marcas = [], fin = false;
-      function apuntar(ev) {
-        if (fin) return;
-        var v = window.visualViewport, d = document.documentElement, h1 = document.querySelector(".cabecera h1");
-        var m = [Math.round(performance.now() - t0), ev, innerWidth + "x" + innerHeight,
-          v ? Math.round(v.width) + "x" + Math.round(v.height) + "@" + v.scale.toFixed(2) : "-",
-          d.clientWidth, screen.width + "x" + screen.height, window.orientation,
-          matchMedia("(min-width: 900px)").matches ? "z" : "-",
-          h1 ? Math.round(h1.getBoundingClientRect().height) : "-"];
-        var ultima = marcas[marcas.length - 1];
-        if (!ultima || ultima.slice(2).join() !== m.slice(2).join() || ev !== "frame") marcas.push(m);
-      }
-      function frame() { apuntar("frame"); if (performance.now() - t0 < 2500) requestAnimationFrame(frame); else guardar(); }
-      function guardar() {
-        fin = true;
-        try { localStorage.setItem("diag-arranque", JSON.stringify({ cuando: Date.now(), app: !!navigator.standalone, marcas: marcas })); } catch (e) {}
-      }
-      ["resize", "orientationchange", "pageshow", "load"].forEach(function (n) { addEventListener(n, function () { apuntar(n); }); });
-      document.addEventListener("DOMContentLoaded", function () { apuntar("dom"); });
-      if (window.visualViewport) visualViewport.addEventListener("resize", function () { apuntar("vv"); });
-      apuntar("inicio");
-      requestAnimationFrame(frame);
-    })();
-  </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -284,7 +256,6 @@
       </div>
 
       <p class="info" id="info-ajustes"></p>
-      <pre class="info" id="diag-arranque" hidden style="white-space:pre-wrap;font-size:11px;text-align:left;user-select:text;-webkit-user-select:text"></pre>
     </div>
   </dialog>
 
